@@ -40,3 +40,41 @@ footer .row:not(nav)>.go{flex-basis:100%}
 h1{font-size:1rem}
 }
 @media(prefers-reduced-motion:no-preference){article,button{transition:background-color .14s}}
+
+.mode{display:flex;align-items:center;gap:6px;background:var(--pale);color:var(--green);padding:0 12px;margin:0 -8px}
+.mode b{font-size:.81rem;flex:1}
+.mode button{font-size:.83rem;width:auto;padding:6px;font-weight:650}
+.mode .switch{text-decoration:underline;text-underline-offset:3px}
+.row>.report{display:flex;align-items:center;justify-content:center;flex-direction:column;font-size:.66rem;line-height:1;padding:4px 1px;gap:3px;flex-basis:50px}
+.hint{font-size:.85rem;margin:9px 3px 12px;color:var(--muted)}
+.empty{text-align:center;padding:26px 18px}
+.empty svg{color:var(--green);width:38px;height:38px}
+.empty p{max-width:30ch;margin:10px auto 18px}
+.empty-stock .pic img{opacity:.48}
+.empty-stock .name small{color:#aa502b;font-weight:650}
+.income{background:var(--pale);padding:14px 16px;border:0}
+.income b{display:block;font-size:2rem;line-height:1.25;margin:3px 0;color:var(--green);font-variant-numeric:tabular-nums}
+.income small:first-child{font-size:1rem;color:var(--green);font-weight:600}
+header h1{font-size:1rem}
+article{border-radius:12px}
+article .name{padding:7px;display:flex;flex-direction:column;justify-content:space-between}
+article .name small{font-size:.76rem}
+header button.icon{padding:5px}
+#img button{padding:0;flex-basis:56px}
+#img img,.thumb{object-fit:contain}
+main section{scroll-margin-top:200px;scroll-margin-bottom:150px}
+@media(prefers-color-scheme:dark){.empty-stock .name small{color:#ffb082}}
+
+main>section{padding:8px;margin:6px 0}
+main>section .row{gap:4px}
+header .row{gap:4px}
+header h1{font-size:clamp(1rem,5vw,1.25rem);line-height:1.3}
+footer{border-radius:20px 20px 0 0}
+footer .total{padding:2px;color:var(--green)}
+.total b{font-size:1.375rem;line-height:1.27}
+.match{display:flex;align-items:center;gap:10px;text-align:left}
+.match img,.match svg{height:44px;width:44px;border-radius:8px}
+strong{font-size:1.125rem;line-height:1.23}
+article .name{font-size:.813rem;line-height:1.31}
+.step button{min-height:44px}
+@media(max-width:370px){.row>.report{flex-basis:46px}.mode{gap:3px;padding:0 8px}.mode button,.mode b{font-size:.76rem}}

@@ -9,7 +9,7 @@ for(const name of ['image','visualMatch']) writeFileSync(dir+'/'+name+'.mjs',
 import {createHash} from 'node:crypto'
 
 const files=['index.html','style.css','app.mjs','visualMatch.mjs','image.mjs',
-  ...['accounting','ledger','records','operations','purchases','report','backup','snapshot','storage'].map(name=>'src/'+name+'.mjs')]
+  ...['demo','photo-help','accounting','ledger','records','operations','purchases','report','backup','snapshot','storage'].map(name=>'src/'+name+'.mjs')]
 const hash=createHash('sha256')
 for(const f of files)hash.update(f).update(readFileSync(dir+'/'+f))
 writeFileSync(dir+'/sw.js',readFileSync('worker-template.js','utf8')
