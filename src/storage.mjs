@@ -14,7 +14,7 @@ export async function openLocal(context) {
   const {owner,shopId,device,timeZone}=context
   check([owner,shopId,device,timeZone].every(s=>typeof s==='string'&&s.trim()),'Нужен профиль')
   const calendar=new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'})
-  const request=indexedDB.open('tetrad3-test:'+keyOf(context),1)
+  const request=indexedDB.open('tetrad3-test:'+keyOf(context)+(context.copy?':'+context.copy:''),1)
   request.onupgradeneeded=()=>{
     const db=request.result
     for(const name of names) db.createObjectStore(name)
@@ -74,12 +74,17 @@ export async function openLocal(context) {
       check(id && (prev?.revision??0)===revision && (!prev || prev.id===id) &&
         !await read(events.index('id').getKey(id)),'Чек изменился')
       const cart={id,lines:normalized,revision:revision+1}
-      if(normalized.length) draft.put(cart,'cart')
-      else draft.delete('cart')
+      if(normalized.length) {
+        draft.put(cart,'cart')
+        draft.delete('undo')
+      } else {
+        if(prev) draft.put(prev.lines,'undo')
+        draft.delete('cart')
+      }
       return normalized.length?cart:null
     })
   }
-  function commit(input) {
+  function commit(input,expected) {
     const command=structuredClone(input)
     const {type,id,actor,at}=command
     check([id,actor,at].every(x=>typeof x==='string'&&x.trim()) &&
@@ -87,8 +92,8 @@ export async function openLocal(context) {
     const allowed={
       savePlan:['planId','productId','name','description','photo','amount','buy','sell','version','marked','automatic'],
       dismiss:['productId','planId','version'],undoDismiss:['original'],unmark:['selection'],
-      edit:['productId','name','description','photo','target','sell'],correct:['productId','before','amount','buy'],
-      refund:['receiptId','lineId','paid','amount'],batchPlan:['items'],removeStock:['items'],hide:['items'],undoStock:['original'],
+      edit:['productId','name','description','photo','target','sell'],correct:['productId','before','amount','buy','reason'],
+      refundMany:['receiptId','items'],refund:['receiptId','lineId','paid','amount'],batchPlan:['items'],removeStock:['items'],hide:['items'],undoStock:['original'],
       sale:['revision','confirmZero'],plan:['productId','planId','automatic'],
       mark:['planId','version','marked'],accept:['selection'],clear:['selection']}
     check(Object.hasOwn(allowed,type) && Object.keys(command).every(k=>
@@ -103,6 +108,7 @@ export async function openLocal(context) {
         check(previous.request===canonical(command),'Конфликт ID')
         return previous
       }
+      check(expected==null || expected===m.seq,'Лавка изменилась')
       const shop=await read(state.get('current'))
       check(shop?.schema===3,'Требуется восстановление')
       const seq=m.seq+1
@@ -154,8 +160,37 @@ export async function openLocal(context) {
       }
       check(shop?.schema===3 && shop.owner===owner && shop.shopId===shopId &&
         await read(events.count())===m.seq,'Требуется восстановление')
-      return {shop,cart:await read(draft.get('cart')),pending:await read(pending.getAllKeys()),seq:m.seq}
+      return {shop,undo:await read(draft.get('undo')),cart:await read(draft.get('cart')),pending:await read(pending.getAllKeys()),seq:m.seq}
     })
   }
-  return {initialize,editDraft,commit,inspect,close}
+  function shopping(value){
+    return transaction(value?'readwrite':'readonly',async({state,draft})=>{
+      await meta(state)
+      if(value) draft.put(value,'shopping')
+      else return read(draft.get('shopping'))
+    })
+  }
+  async function archive(){
+    return transaction('readonly',async({state,events})=>{
+      const m=await meta(state)
+      const opening=await read(state.get('opening')),journal=await read(events.getAll())
+      const verified=replay(opening,journal,m.seq,device)
+      check(canonical(verified)===canonical(await read(state.get('current'))),'Требуется восстановление')
+      return {opening,journal,meta:m}
+    })
+  }
+  async function importArchive({opening,journal,meta:m}){
+    check(m.device===device && m.owner===owner && m.shopId===shopId && m.timeZone===timeZone &&
+      m.schema===3 && m.openingHash===await digest(canonical(opening)),'Чужая или повреждённая копия')
+    validateOpening(opening,{owner,shopId})
+    const shop=replay(opening,journal,m.seq,device)
+    return transaction('readwrite',async({state,events,pending})=>{
+      check(await read(state.count())===0,'Восстановление доступно только в отдельной копии')
+      state.add(opening,'opening')
+      state.add(shop,'current')
+      state.add(m,'meta')
+      for(const e of journal){events.add(e,e.seq);pending.add(e.seq,e.id)}
+    })
+  }
+  return {initialize,editDraft,commit,inspect,shopping,archive,importArchive,close}
 }

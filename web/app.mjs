@@ -11,7 +11,7 @@ const num=(n,d=2)=>n==null?'':(n<0n?'-':'')+String(n<0n?-n:n).padStart(d+1,'0').
 const q=n=>num(n,3),money=n=>n==null?'не указана':num(n)
 const icons={report:'M4 20V10 M12 20V4 M20 20V14',goods:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',bag:'M4 8h16l2 13H2z M8 10V6a4 4 0 0 1 8 0v4',camera:'M2 7h5l2-3h6l2 3h5v13H2z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0'}
 const icon=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="'+icons[k]+'"/></svg>'
-let actions=[],busy=false,db,state,shop,lines,rows,profile,buying=false,selected=new Set(),query='',matches=null,draft={},undoCart,timer
+let actions=[],busy=false,db,state,shop,lines,rows,profile,buying=false,selected=new Set(),query='',matches=null,draft={},timer
 const btn=(label,fn,cls='',title='')=>'<button type="button" class="'+cls+'" '+(title?'aria-label="'+esc(title)+'"':'')+' data-act="'+(actions.push(fn)-1)+'">'+label+'</button>'
 const row=(...cells)=>'<div class="row">'+cells.join('')+'</div>'
 const input=(id,title,v='',numeric=true)=>'<input id="'+id+'" placeholder="'+title+'" aria-label="'+title+'" value="'+esc(v)+'" '+(numeric?'inputmode="decimal"':'')+'>'
@@ -22,9 +22,9 @@ const name=p=>esc(p.name||'Без названия')
 const product=id=>shop.products.find(p=>p.id===id)
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:profile.timeZone}).format(new Date())
 const sum=(a,f)=>a.reduce((t,x)=>t+f(x),0n)
-function toast(msg,undo){
+function toast(msg,undo,label='Вернуть'){
   clearTimeout(timer);note.hidden=false;note.textContent=msg
-  if(undo) note.insertAdjacentHTML('beforeend',btn('Вернуть',undo))
+  if(undo) note.insertAdjacentHTML('beforeend',btn(label,undo))
   timer=setTimeout(()=>note.hidden=true,undo?7500:2800)
 }
 function modal(title,html){
@@ -44,14 +44,25 @@ async function run(fn){
     else toast(msg)
   }finally{busy=false}
 }
-document.onclick=e=>{const b=e.target.closest('[data-act]');if(b)run(actions[b.dataset.act])}
+document.onclick=e=>{if(e.target===dialog){
+  const box=dialog.getBoundingClientRect()
+  if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)return dialog.close()
+}const b=e.target.closest('[data-act]');if(b)run(actions[b.dataset.act])}
 async function load(verify=false){
   state=await db.inspect(verify);shop=state.shop;lines=state.cart?.lines??[]
-  rows=list(shop,today());dialog.close();draw()
+  rows=list(shop,today())
+  for(const id of edits.keys())if(!rows.some(r=>rid(r)===id))edits.delete(id)
+  dialog.close();draw()
 }
 async function commit(type,data,id=uuid()){
   const {actor,device,owner,shopId}=profile
-  await db.commit({id,actor,device,owner,shopId,type,at:new Date().toISOString(),...data})
+  try{
+    await db.commit({id,actor,device,owner,shopId,type,at:new Date().toISOString(),...data},state.seq)
+  }catch(e){
+    if(e.message==='Лавка изменилась'){await load();throw Error('Данные обновились. Проверьте изменения ещё раз.')}
+    if(e.name==='QuotaExceededError' && type==='sale')throw Error('Чек не сохранён. Освободите место.')
+    throw e
+  }
   selected.clear();await load();return id
 }
 async function starter(){
@@ -72,38 +83,45 @@ async function create(seed){
   localStorage.setItem(key,JSON.stringify(profile));await load(true)
 }
 function intro(){
-  main.innerHTML='<section class="intro">'+icon('goods')+'<small>СБОРКА 04 · НА ЭТОМ УСТРОЙСТВЕ</small><h2>Тетрадь продавца</h2><p>Создайте отдельную лавку для проверки продаж и закупок. Чеки и остатки сохраняются в этом браузере. Google Диск ещё не подключён.</p>'+field('actor','Ваше имя','',false)+btn('Начать с 9 тестовыми товарами',()=>create(true),'go')+btn('Создать пустую лавку',()=>create(false),'on')+'<small>Не вводите реальные данные. Очистка данных сайта удалит лавку.</small></section>'
+  main.innerHTML='<section class="intro">'+icon('goods')+'<small>СБОРКА 05 · НА ЭТОМ УСТРОЙСТВЕ</small><h2>Тетрадь продавца</h2><p>Создайте отдельную лавку для проверки продаж и закупок. Чеки и остатки сохраняются в этом браузере. Google Диск ещё не подключён.</p>'+field('actor','Ваше имя','',false)+btn('Начать с 9 тестовыми товарами',()=>create(true),'go')+btn('Создать пустую лавку',()=>create(false),'on')+btn('Открыть резервную копию',restoreFile)+'<small>Не вводите реальные данные. Очистка данных сайта удалит лавку.</small></section>'
 }
 async function cart(next){
   await db.editDraft(state.cart?.id??uuid(),next,state.cart?.revision??0)
-  undoCart=null;await load()
+  await load()
 }
 const line=p=>lines.find(l=>l.productId===p.id)
 async function change(p,amount){
-  if(p.sell==null)return details(p)
+  if(amount&&p.sell==null)return ask('Укажите цену продажи',name(p)+field('firstPrice','Цена продажи'),'Сохранить и добавить',async()=>{
+    const sell=price(val('firstPrice'))
+    check(sell!==null,'Нужна цена продажи')
+    await commit('edit',{productId:p.id,name:p.name,description:p.description,photo:p.photo,target:p.target,sell})
+    await change(product(p.id),amount)
+  })
   check(amount>=0n && amount<=p.balance,'В наличии '+q(p.balance))
   const next=lines.filter(x=>x.productId!==p.id)
   if(amount)next.push({productId:p.id,amount,sell:p.sell})
   await cart(next)
 }
 function quantity(p){
-  ask(name(p),'<p>В наличии '+q(p.balance)+'</p>'+field('amount','Количество',q(line(p)?.amount??p.balance)),'Применить',()=>change(p,qty(val('amount'))))
+  ask(name(p),'<p>В наличии '+q(p.balance)+' · ещё можно добавить '+q(p.balance>(line(p)?.amount??0n)?p.balance-(line(p)?.amount??0n):0n)+'</p>'+field('amount','Количество',q(line(p)?.amount>p.balance?p.balance:line(p)?.amount??p.balance)),'Применить',()=>change(p,qty(val('amount'))))
   $('#amount').select()
 }
 function step(p){
   const a=line(p)?.amount??0n
-  return '<div class="row step">'+btn('−',()=>change(p,a>1000n?a-1000n:0n))+btn(q(a),()=>quantity(p),'wide')+btn('+',()=>change(p,a+1000n))+'</div>'
+  return '<div class="row step">'+btn('−',()=>change(p,a>1000n?a-1000n:0n),'','Уменьшить количество '+p.name)+btn(q(a),()=>quantity(p),'wide')+btn('+',()=>a+1000n>p.balance?quantity(p):change(p,a+1000n),'','Добавить ещё '+p.name)+'</div>'
 }
 const due=()=>sum(lines,l=>total(l.amount,l.sell))
 function receipt(){
   modal('Текущий чек',lines.map(l=>{
     const p=product(l.productId)
-    return '<section>'+row('<b>'+name(p)+' · '+money(l.sell)+'</b>',btn('×',()=>change(p,0n),'icon'))+row(step(p),'<b>'+money(total(l.amount,l.sell))+'</b>')+(l.sell!==p.sell?btn('Цена изменилась · обновить',()=>change(p,l.amount),'on'):'')+'</section>'
+    return '<section>'+row('<b>'+name(p)+' · '+money(l.sell)+'</b>',btn('×',()=>change(p,0n),'icon','Убрать из чека '+p.name))+row(step(p),'<b>'+money(total(l.amount,l.sell))+'</b>')+(l.amount>p.balance?btn('Доступно '+q(p.balance)+' · исправить',()=>quantity(p),'danger'):l.sell!==p.sell?btn('Цена '+money(l.sell)+' → '+money(p.sell)+' · обновить',()=>change(p,l.amount),'on'):'')+'</section>'
   }).join('')+btn('Продать · '+money(due()),()=>sell(),'go'))
 }
 async function sell(zero=false){
   if(!zero&&lines.some(l=>!l.sell))return ask('Есть нулевая цена','<p>Передать эти товары бесплатно?</p>','Подтвердить',()=>sell(true))
   const amount=due()
+  const changed=lines.filter(l=>{const p=product(l.productId);return p.sell!==l.sell||p.balance<l.amount})
+  if(changed.length)return receipt()
   await commit('sale',{revision:state.cart.revision,confirmZero:zero},state.cart.id)
   query='';matches=null;draw();toast('Чек сохранён · '+money(amount))
 }
@@ -114,13 +132,21 @@ function toggle(p){
 function card(p){
   const a=line(p)?.amount??0n
   const add=()=>selected.size?toggle(p):!p.balance?details(p):a+1000n>p.balance&&a<p.balance?quantity(p):change(p,a+1000n)
-  const badge=p.sell==null?'Цена':String(p.sell/100n)+'<sup>'+String(p.sell%100n).padStart(2,'0')+'</sup>'
-  return '<article data-id="'+p.id+'" class="'+(selected.has(p.id)||a?'chosen':'')+'">'+btn(photo(p)+'<strong>'+badge+'</strong>',add,'pic',p.name||'Товар')+btn(name(p)+'<small>'+(!p.balance?'Нет в наличии':q(p.balance)+' шт.')+'</small>',()=>selected.size?toggle(p):details(p),'name')+(a&&!selected.size?step(p):'')+'</article>'
+  const badge=p.sell==null?'Цена':String(p.sell/100n)+'<sup>,'+String(p.sell%100n).padStart(2,'0')+'</sup>'
+  return '<article data-id="'+esc(p.id)+'" class="'+(selected.has(p.id)||a?'chosen':'')+'">'+btn(photo(p)+(selected.has(p.id)?'<em>✓</em>':'')+'<strong>'+badge+'</strong>',add,'pic',(selected.size?'Выбрать ':p.balance?'Добавить в чек ':'Сведения · ')+(p.name||'Товар'))+btn(name(p)+'<small>'+(p.balance<=0n?'Нет в наличии':p.balance*10n<p.target*3n?'Мало · '+q(p.balance)+' из '+q(p.target):'Осталось '+q(p.balance))+'</small>',()=>selected.size?toggle(p):details(p),'name','Сведения о '+(p.name||'товаре'))+(a&&!selected.size?step(p):'')+'</article>'
 }
 function capture(fn){
   const f=document.createElement('input');f.type='file';f.accept='image/*'
   f.onchange=()=>run(async()=>{if(f.files[0])await fn((await compressImageFile(f.files[0])).dataUrl)})
   f.click()
+}
+function correctButton(p){
+  return btn('Исправить остаток · '+q(p.balance),()=>ask('Пересчёт','<p>Было '+q(p.balance)+'</p>'+field('fact','По факту',q(p.balance))+field('cost','Цена добавленных единиц')+field('reason','Причина (по желанию)','',false),'Записать разницу',()=>{
+    const amount=qty(val('fact'))
+    const data={productId:p.id,before:p.balance,amount,buy:amount>p.balance?price(val('cost')):null,reason:val('reason')}
+    if(amount>p.balance&&data.buy==null)return ask('Стоимость неизвестна','<p>После добавления прибыль по этому товару будет неполной.</p>','Продолжить',()=>commit('correct',data))
+    return commit('correct',data)
+  }))
 }
 function details(p){
   const {id:productId}=p
@@ -128,40 +154,52 @@ function details(p){
   modal('Сведения',row(btn(photo(image),()=>capture(s=>{image=s;$('#img button').innerHTML=photo(s)}),'icon'),' <small>'+(p.lastBuyAt?'Последняя закупка · '+money(p.lastBuy)+' · '+new Date(p.lastBuyAt).toLocaleDateString('ru'):'Ещё не закупали · цена '+money(p.lastBuy))+'</small>').replace('class="row"','id="img" class="row"')+
     field('title','Название',p.name,false)+field('desc','Описание',p.description,false)+row(field('price','Цена продажи',num(p.sell)),field('target','Запас',q(p.target)))+
     btn('Сохранить',()=>commit('edit',{productId,name:val('title'),photo:image,description:val('desc'),target:qty(val('target')),sell:price(val('price'))}),'go')+
-    btn('Исправить остаток · '+q(p.balance),()=>ask('Пересчёт','<p>Было '+q(p.balance)+'</p>'+field('fact','По факту',q(p.balance))+field('cost','Цена добавленных единиц'),'Записать разницу',()=>commit('correct',{productId,before:p.balance,amount:qty(val('fact')),buy:price(val('cost'))})))+
+    correctButton(p)+
     btn('В закупки',()=>send([p]),'on')+btn('Выделить',()=>{dialog.close();toggle(p)}))
 }
 async function send(items){
-  await commit('batchPlan',{items:items.map(p=>({id:p.id,planId:uuid()}))});toast('В списке закупок')
+  await commit('batchPlan',{items:items.map(p=>({id:p.id,planId:uuid()}))});toast('В списке закупок',()=>tab(true),'Открыть')
 }
 function batch(hide){
   const chosen=[...selected].map(product)
+  const blocked=chosen.filter(p=>hide?(p.balance||line(p)||shop.plans.some(x=>x.productId===p.id)):p.balance<=0n)
+  if(blocked.length)return modal('Проверьте выбор','<p>'+(hide?'Есть остаток, открытый чек или закупка':'Нет положительного остатка')+'</p>'+blocked.map(p=>'<p>'+name(p)+'</p>').join(''))
   ask(hide?'Удалить пустые карточки?':'Снять весь остаток?',chosen.map(p=>'<p>'+name(p)+' · '+q(p.balance)+'</p>').join(''),hide?'Удалить':'Снять',async()=>{
     const original=await commit(hide?'hide':'removeStock',{items:chosen.map(({id,balance})=>({id,balance}))})
     if(!hide)toast('Снято со склада',()=>commit('undoStock',{original}))
   })
 }
-const norm=s=>s.toLowerCase().replaceAll('ё','е').trim()
+const norm=s=>String(s??'').toLowerCase().replaceAll('ё','е').replaceAll(',','.').replace(/(\d)\s+(?=[а-яa-z])/gu,'$1').trim()
 const visible=()=>shop.products.filter(p=>!p.hidden)
 function found(s){
   if(matches)return matches.map(x=>product(x.productId)).filter(p=>p&&!p.hidden)
   const words=norm(s).split(/\s+/)
   return visible().filter(p=>words.every(w=>norm([p.name,p.description].join(' ')).includes(w)))
-    .sort((a,b)=>Number(!a.balance)-Number(!b.balance)||Number(norm(b.name).startsWith(norm(s)))-Number(norm(a.name).startsWith(norm(s))))
+    .sort((a,b)=>Number(norm(b.name)===norm(s))-Number(norm(a.name)===norm(s))||Number(!a.balance)-Number(!b.balance)||Number(norm(b.name).startsWith(norm(s)))-Number(norm(a.name).startsWith(norm(s))))
 }
 function results(){
   const s=buying?draft.name||'':query
   const all=found(s)
-  if(!buying)return (matches?'<p>Похожие по фото</p>':'')+(all.length?'<div class="grid">'+all.map(card).join('')+'</div>':visible().length?'<p>Ничего не найдено</p>':btn('Добавить товар в закупках',()=>tab(true),'on'))
-  if(draft.productId)return btn('Выбран товар · Создать новый',()=>{draft={name:draft.name,photo:draft.photo,new:true};draw()},'on')
+  if(!buying){
+    const grid=items=>'<div class="grid">'+items.map(card).join('')+'</div>'
+    if(!visible().length)return '<section><h3>Здесь появятся ваши товары</h3>'+(rows.length?'<p>Товар появится после приёмки.</p>':'')+btn('Перейти в закупки',()=>tab(true),'on')+'</section>'
+    if(!all.length)return matches?'<p>Совпадений нет</p>'+btn('Снять ещё раз',searchPhoto,'on'):'<p>Ничего не найдено</p>'
+    const similar=s&&all.every(p=>p.balance<=0n)?visible().filter(p=>p.balance>0n&&all.some(a=>norm(a.name).split(' ').some(w=>w.length>=3&&norm(p.name).includes(w)))):[]
+    return (matches?'<p>Похожие по фото</p>':'')+grid(all)+(similar.length?'<h3>Похожие в наличии</h3>'+grid(similar):'')
+  }
+  if(draft.productId)return btn('Выбран товар · Создать новый',()=>{draft={name:draft.name,photo:draft.photo,...draft.typed,new:true};persist();draw()},'on')
   if(draft.new||!s&&!matches)return ''
   return all.slice(0,4).map(p=>btn(name(p)+' · остаток '+q(p.balance)+' · закуп '+money(p.lastBuy),()=>{
     const r=rows.find(x=>x.productId===p.id)
-    draft={...draft,name:p.name,productId:p.id,a:draft.a||q(r?.amount),b:draft.b||num(r?.buy??p.lastBuy),s:draft.s||num(r?.sell??p.sell)}
+    draft={...draft,name:p.name,productId:p.id,a:q(r?.amount),b:num(r?.buy??p.lastBuy),s:num(r?.sell??p.sell),...draft.typed}
+    persist()
     draw()
   })).join('')
 }
 const edits=new Map()
+function persist(){
+  return db.shopping({draft:structuredClone(draft),edits:[...edits]}).catch(()=>toast('Черновик закупки не сохранён. Проверьте место.'))
+}
 const rid=r=>r.productId||r.id
 function values(r){
   const p=product(r.productId)
@@ -177,33 +215,36 @@ async function save(r,v,marked,info={},fresh=false){
     name:info.name??p?.name??r.name??'',photo:info.photo??p?.photo??r.photo??'',description:info.description??p?.description??r.description??'',
     amount,buy:price(v.b),sell:price(v.s),marked,automatic:fresh?false:r.automatic??!!p})
   edits.delete(rid(r))
-  if(fresh){draft={};matches=null;draw();return toast('Сохранено в закупках')}
+  if(fresh){draft={};matches=null;await persist();draw();return toast('Сохранено в закупках')}
+  await persist()
   draw()
 }
 function addPlan(){
   const r=rows.find(x=>draft.productId&&x.productId===draft.productId)||{productId:draft.productId}
+  if(!draft.productId&&!draft.new&&draft.name?.trim()&&rows.some(row=>!row.productId&&norm(row.name)===norm(draft.name)))
+    return ask('Уже есть в закупках','<p>Откройте существующую строку через ⓘ или подтвердите создание другого товара с таким названием.</p>','Создать отдельный товар',()=>{draft.new=true;dialog.close();return addPlan()})
   if(!draft.new&&!draft.productId&&draft.name?.trim()&&visible().some(p=>norm(p.name)===norm(draft.name)))
     return ask('Есть товар с таким названием','<p>Выберите знакомый товар из подсказок или создайте отдельную карточку.</p>','Создать новый',()=>{draft.new=true;dialog.close();return addPlan()})
   check(!edits.has(rid(r)),'Сначала сохраните изменения строки')
-  return save(r,draft,!!r.marked,draft,true)
+  return save(r,draft,!!r.marked,draft.productId?{}:draft,true)
 }
 function planInfo(r){
   const p=product(r.productId)??r
   let s=p.photo
   ask('Товар',row(btn(photo(s),()=>capture(data=>{s=data;$('#preview').innerHTML=photo(s)}),'icon').replace('<button','<button id="preview"'),'<small>Остаток '+q(p.balance??0n)+' · закуп '+money(p.lastBuy)+'</small>')+
-    field('title','Название',p.name,false)+field('desc','Описание',p.description,false)+row(numbers(values(r),'x')),'Сохранить',()=>save(r,{a:val('ax'),b:val('bx'),s:val('sx')},!!r.marked,{name:val('title'),description:val('desc'),photo:s}))
+    field('title','Название',p.name,false)+field('desc','Описание',p.description,false)+row(numbers(values(r),'x'))+(r.productId?correctButton(p):''),'Сохранить',()=>save(r,{a:val('ax'),b:val('bx'),s:val('sx')},!!r.marked,{name:val('title'),description:val('desc'),photo:s}))
 }
 function dismiss(r){
   const act=async()=>{
     const original=await commit('dismiss',{productId:r.productId??null,planId:r.id??null,version:r.version??0})
-    edits.delete(rid(r));toast(r.rank<2?'До завтра':'Убрано из списка',()=>commit('undoDismiss',{original}))
+    edits.delete(rid(r));await persist();toast(r.rank<2?'До завтра':'Убрано из списка',()=>commit('undoDismiss',{original}))
   }
   if(r.marked||!r.productId)return ask('Убрать из закупок?',name(r)+(r.marked?'<p>Отметка будет снята.</p>':'')+(!r.productId?'<p>Запись и фото будут удалены.</p>':''),'Убрать',act)
   return act()
 }
 function planRow(r,i){
   const p=product(r.productId)
-  return '<section class="'+(r.marked?'on':'')+'">'+row('<img class="thumb" alt="" src="'+esc(p?.photo||r.photo||'')+'">','<div class="wide"><b>'+name(r)+'</b><small>'+(p?'Остаток '+q(p.balance)+' · закуп '+money(p.lastBuy):'Новый товар')+'</small></div>',btn('ⓘ',()=>planInfo(r),'icon','Изменить'),btn('×',()=>dismiss(r),'icon','Убрать'))+
+  return '<section class="'+(r.marked?'on':'')+'">'+row('<img class="thumb" alt="" src="'+esc(p?.photo||r.photo||'')+'">','<div class="wide"><b>'+name(r)+'</b><small>'+(p?(p.balance<0n?'Недостача '+q(-p.balance):!p.balance?'Нет':r.rank===1?'Мало · '+q(p.balance)+' из '+q(p.target):'Осталось '+q(p.balance))+' · закуп '+money(p.lastBuy):'Новый товар')+'</small></div>',btn('ⓘ',()=>planInfo(r),'icon','Изменить'),btn('×',()=>dismiss(r),'icon','Убрать'))+
     row(numbers(values(r),i),btn(r.marked?'✓ Купил':'Купил?',()=>save(r,values(r),!r.marked),r.marked?'go':'on'))+
     '<div id="save'+i+'" '+(edits.has(rid(r))?'':'hidden')+'>'+btn('Сохранить изменения',()=>save(r,values(r),!!r.marked),'on')+'</div></section>'
 }
@@ -224,22 +265,40 @@ async function accept(){
   await commit('accept',{selection:review(shop)});toast('Принято на склад')
 }
 function tab(next){
-  buying=next;selected.clear();matches=null;query='';draw();scrollTo(0,0)
+  lookup++;buying=next;selected.clear();matches=null;query='';draw();scrollTo(0,0)
 }
 function panel(){
   if(selected.size)return row(btn('×',()=>{selected.clear();draw()},'icon'),'<b>Выбрано · '+selected.size+'</b>',btn('В закупки',()=>send([...selected].map(product)),'go'))
   if(buying)return marked().length?row(btn('×',unmark,'icon','Снять отметки'),btn('Куплено · '+marked().length,()=>incoming()),btn('На склад',()=>incoming(true),'go')):''
-  return lines.length?row(btn('×',async()=>{const old=lines;await cart([]);undoCart=old;toast('Чек очищен',()=>undoCart&&cart(undoCart))},'icon','Очистить чек'),btn('Чек · '+money(due()),receipt),btn('Продать',()=>sell(),'go')):''
+  if(!lines.length&&state.undo)return btn('Вернуть очищенный чек',()=>cart(state.undo),'on')
+  return lines.length?row(btn('×',()=>cart([]),'icon','Очистить чек'),btn('Чек · '+money(due()),receipt),btn('Продать',()=>sell(),'go')):''
+}
+let lookup=0,listingDay
+function refreshDay(){
+  if(!shop||busy||dialog.open||listingDay===today())return
+  rows=list(shop,today());draw()
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDay()})
+setInterval(refreshDay,30000)
+function searchPhoto(){
+  const current=++lookup
+  capture(async s=>{
+    if(current!==lookup)return
+    if(buying){draft.photo=s;delete draft.new;await persist();draw()}
+    $('#results').textContent='Ищем похожие товары…'
+    try{
+      const response=await matchProductsLocally(s,visible().map(p=>({...p,imageDataUrl:p.photo,aiDescription:p.description})))
+      if(current===lookup){matches=response.matches;draw()}
+    }catch{
+      if(current===lookup){draw();toast('Фото не удалось сравнить. Доступен ввод вручную.')}
+    }
+  })
 }
 function draw(){
-  actions=[];note.hidden=true
+  listingDay=today();rows=list(shop,listingDay);actions=[];note.hidden=true
   main.style.setProperty('--cols',localStorage.getItem('tetrad04.cols')||3)
-  const camera=btn(buying&&draft.photo?photo(draft.photo):icon('camera'),()=>capture(async s=>{
-    if(buying){draft.photo=s;draw()}
-    matches=(await matchProductsLocally(s,visible().map(p=>({...p,imageDataUrl:p.photo,aiDescription:p.description})))).matches
-    draw()
-  }),'icon','Поиск по фото')
-  const clear=btn('×',()=>{if(buying)draft={};matches=null;query='';draw()},'icon','Очистить поиск')
+  const camera=btn(buying&&draft.photo?photo(draft.photo):icon('camera'),searchPhoto,'icon','Поиск по фото')
+  const clear=btn('×',()=>{lookup++;if(buying){draft={};persist()}matches=null;query='';draw()},'icon','Очистить поиск')
   const head=buying?row('<h1 class="wide">Список закупок</h1>',marked().length||manual().length?btn('•••',manage,'icon','Меню закупок'):'')+
     row(camera,input('search','Найти или добавить товар',draft.name,false),clear)+row(numbers(draft,'d'),btn('+',addPlan,'go icon','Добавить')):
     selected.size?row(btn('×',()=>{selected.clear();draw()},'icon'),'<b>✓ '+selected.size+'</b>',btn('Снять',()=>batch(false)),btn('Удалить',()=>batch(true),'danger')):
@@ -247,61 +306,180 @@ function draw(){
     row('<span id="reset" class="icon" '+(query||matches?'':'hidden')+'>'+clear+'</span>',input('search','Найти товар',query,false),camera)
   main.innerHTML='<header>'+head+'</header><div id="results">'+results()+'</div>'+(buying?rows.map(planRow).join('')||'<p>В списке пока нет товаров</p>':'')+
     '<footer>'+panel()+'<nav class="row">'+btn(icon('goods')+'Товары',()=>tab(false),buying?'':'on')+btn(icon('bag')+'Закупки · '+rows.length,()=>tab(true),buying?'on':'')+'</nav></footer>'
+  const enabled=()=>{
+    if(!buying)return
+    $('header [aria-label="Добавить"]').disabled=!(draft.name?.trim()||draft.photo)
+    $('header [aria-label="Очистить поиск"]').disabled=!Object.values(draft).some(Boolean)
+  }
+  enabled();requestAnimationFrame(fitGrid)
   main.oninput=({target:t})=>{
     if(t.id==='search'){
-      matches=null
-      if(buying){draft.name=t.value;delete draft.productId;delete draft.new}else {query=t.value;$('#reset').hidden=!query}
+      lookup++;matches=null
+      if(buying){
+        if(draft.productId){
+          draft={photo:draft.photo,typed:draft.typed,...draft.typed}
+          for(const k of ['a','b','s'])$('#'+k+'d').value=draft[k]??''
+        }
+        draft.name=t.value;delete draft.new;persist()
+      }else {query=t.value;$('#reset').hidden=!query}
       $('#results').innerHTML=results()
     }else if(/^[abs](d|[0-9]+)$/.test(t.id)){
       const i=t.id.slice(1)
-      if(i==='d')draft[t.id[0]]=t.value
+      if(i==='d'){draft[t.id[0]]=t.value;draft.typed={...draft.typed,[t.id[0]]:t.value}}
       else{
         const r=rows[i];edits.set(rid(r),{...values(r),[t.id[0]]:t.value});$('#save'+i).hidden=false
       }
+      persist()
     }
+    enabled();requestAnimationFrame(fitGrid)
   }
 }
-let hold
+let hold,start,held=false
+main.addEventListener('click',e=>{if(held&&e.detail){held=false;e.stopPropagation()}},true)
 main.onpointerdown=e=>{
+  held=false;start=e;clearTimeout(hold)
   const a=e.target.closest('article')
-  if(a&&!selected.size&&!e.target.closest('.step'))hold=setTimeout(()=>toggle(product(a.dataset.id)),600)
+  if(a&&!selected.size&&!e.target.closest('.step'))hold=setTimeout(()=>{held=true;toggle(product(a.dataset.id))},450)
 }
-main.onpointerup=main.onpointercancel=main.onpointermove=()=>clearTimeout(hold)
+main.onpointerup=main.onpointercancel=()=>clearTimeout(hold)
+main.onpointermove=e=>{if(start&&Math.hypot(start.clientX-e.clientX,start.clientY-e.clientY)>9)clearTimeout(hold)}
 main.oncontextmenu=e=>{if(e.target.closest('article'))e.preventDefault()}
-function menu(){
-  modal('Моя лавка','<section><b>'+esc(profile.actor)+'</b><p>Сборка 04 · на этом устройстве</p>Операций без отправки · '+state.pending.length+'<p>Google Диск и совместный доступ ещё не подключены. При очистке браузера записи пропадут.</p></section><h3>Товаров в ряду</h3>'+row(...[2,3,4].map(n=>btn(n,()=>{localStorage.setItem('tetrad04.cols',n);dialog.close();draw()},Number(localStorage.getItem('tetrad04.cols')||3)===n?'on':'')))+'<h3>Как работать</h3><p>Нажмите фото для продажи, название для сведений. Удерживайте карточку для выбора нескольких товаров.</p><p>В закупках введите название и количество. Нажмите +, отметьте «Купил?» и нажмите «На склад». До приёмки запас не меняется.</p>')
+import {dayReport,stockReport} from './src/report.mjs'
+import {encodeBackup,decodeBackup} from './src/backup.mjs'
+
+async function backup(){
+  const text=await encodeBackup(await db.archive(),profile.actor)
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}))
+  a.download='tetrad-'+today()+'-'+state.seq+'.json'
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
 }
-const time=x=>esc(x.actor)+' · '+new Date(x.at).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit',timeZone:profile.timeZone})
-function refund(r,l){
-  const left=refundQuote(shop,r.id,l.lineId)
-  ask('Вернуть товар',name(l)+'<p>Уже возвращено '+q(l.amount-left)+'</p>'+field('ret','Количество',q(left)),'Проверить сумму',()=>{
-    const amount=qty(val('ret')),receiptId=r.id,lineId=l.lineId
-    const paid=refundQuote(shop,receiptId,lineId,amount).refund
-    ask('Возврат · '+money(paid),'<p>'+name(l)+' × '+q(amount)+'</p>','Вернуть '+money(paid),async()=>{
-      await commit('refund',{receiptId,lineId,amount,paid});report()
+function restoreFile(){
+  const f=document.createElement('input')
+  f.type='file';f.accept='.json,application/json'
+  f.onchange=()=>run(async()=>{
+    if(!f.files.length)return
+    let copy
+    try{copy=await decodeBackup(await f.files[0].text())}
+    catch{throw Error('Не удалось проверить копию. Данные не изменены.')}
+    const {actor,data,shop:restored}=copy
+    const {owner,shopId,device,timeZone,seq}=data.meta
+    ask('Открыть отдельную копию?','<section>'+esc(actor)+'<p>Операций · '+esc(seq)+'</p>Товаров · '+restored.products.length+'<br>Чеков · '+(restored.receipts?.length??0)+'</section><p>Открывайте только свою выгрузку. Продолжение в копии не изменит исходную лавку. Две версии не объединяются.</p>','Открыть копию',async()=>{
+      const next={actor,owner,shopId,device,timeZone,copy:uuid()}
+      const target=await openLocal(next)
+      try{
+        await target.importArchive(data)
+        await target.inspect(true)
+        if(profile)localStorage.setItem(key+'.previous',JSON.stringify(profile))
+        localStorage.setItem(key,JSON.stringify(next))
+        location.reload()
+      }finally{target.close()}
     })
   })
+  f.click()
 }
-function report(day=today()){
-  const sales=shop.receipts??[],returns=shop.returns??[],supplies=shop.incoming??[]
-  const days=[...new Set([today(),...sales.concat(returns,supplies).map(x=>x.day)])].sort().reverse()
-  const byDay=x=>x.day===day,rs=sales.filter(byDay).reverse(),back=returns.filter(byDay),all=rs.flatMap(r=>r.lines)
-  const revenue=sum(rs,r=>r.revenue)-sum(back,r=>r.refund)
-  const profit=sum(all,l=>l.cost==null?0n:l.revenue-l.cost)-sum(back,l=>l.cost==null?0n:l.refund-l.cost)
-  const popular=new Map()
-  for(const l of all)popular.set(l.productId,(popular.get(l.productId)??0n)+l.revenue)
-  modal('Отчёт','<select id="days">'+days.map(d=>'<option '+(d===day?'selected':'')+'>'+d+'</option>').join('')+'</select><section>'+row('<div><small>Выручка</small><h2>'+money(revenue)+'</h2></div>','<div><small>'+(all.concat(back).some(x=>x.cost==null)?'Прибыль неполная':'Валовая прибыль')+'</small><h2>'+money(profit)+'</h2></div>')+'Возвраты · '+money(sum(back,r=>r.refund))+'<p>Стоимость склада · '+money(sum(shop.products,p=>p.value??0n))+(shop.unknownCosts?' · без стоимости '+shop.unknownCosts:'')+'</p></section><h3>Чеки · '+rs.length+'</h3>'+input('filter','Поиск чеков','',false)+
-  rs.map(r=>'<details name="checks" class="check"><summary>№ '+(sales.indexOf(r)+1)+' · '+time(r)+' · <b>'+money(r.revenue)+'</b></summary>'+r.lines.map(l=>'<section>'+name(l)+' · '+q(l.amount)+' × '+money(l.sell)+' = '+money(l.revenue)+(refundQuote(shop,r.id,l.lineId)?btn('Вернуть товар',()=>refund(r,l),'on'):'<p>Возвращено</p>')+returns.filter(x=>x.lineId===l.lineId).map(x=>'<small>'+x.day+' · возврат '+q(x.amount)+'</small>').join('')+'</section>').join('')+'</details>').join('')+
-  '<p id="none" '+(rs.length?'hidden':'')+'>Пока нет чеков</p>'+back.map(x=>'<p>Возврат · '+name(x)+' · '+money(x.refund)+'</p>').join('')+
-  '<h3>Популярные товары</h3>'+[...popular].sort((a,b)=>Number(b[1]-a[1])).slice(0,5).map(([id,n])=>'<p>'+name(product(id))+' · '+money(n)+'</p>').join('')+
-  '<h3>Пополнения склада</h3>'+(supplies.filter(byDay).reverse().map(x=>'<details><summary>'+time(x)+' · '+money(x.sum)+'</summary>'+x.lines.map(l=>'<p>'+name(l)+' · '+q(l.amount)+' × '+money(l.buy)+' = '+money(l.sum)+'</p>').join('')+'</details>').join('')||'<p>Поступлений пока нет</p>'))
-  $('#days').onchange=e=>report(e.target.value)
+function menu(){
+  const previous=localStorage.getItem(key+'.previous')
+  modal('Моя лавка','<section><b>'+esc(profile.actor)+'</b><p>Сборка 05 · '+(profile.copy?'отдельная копия':'на этом устройстве')+'</p>Операций без отправки · '+state.pending.length+'<p>Google Диск не подключён. При очистке браузера записи пропадут.</p><small id="offline">Проверяем автономный запуск…</small></section>'+
+    btn('Вид витрины',()=>modal('Товаров в ряду',row(...[2,3,4].map(n=>btn(n,()=>{localStorage.setItem('tetrad04.cols',n);dialog.close();draw()},Number(localStorage.getItem('tetrad04.cols')||3)===n?'on':'')))+'<p>На узком экране колонок может быть меньше, чтобы цена помещалась целиком.</p>'),'on')+
+    btn('Как пользоваться',()=>modal('Как пользоваться','<h3>Продажа</h3><p>Нажмите фото, затем «Продать». Для дробного количества нажмите на число. Название открывает сведения. Для выбора нескольких товаров удерживайте карточку.</p><h3>Закупка</h3><p>В закупках введите название и количество. Нажмите +, отметьте «Купил?» и нажмите «На склад». До приёмки запас не меняется.</p><h3>Возврат</h3><p>В отчёте выберите день, найдите чек по имени или товару, раскройте его и выберите строки для возврата.</p>'))+
+    btn('О приложении и копии',about)+(previous?btn('К предыдущей лавке',()=>ask('Сменить локальную копию?','<p>Текущая останется на устройстве отдельно.</p>','Переключить',()=>{
+      localStorage.setItem(key+'.previous',JSON.stringify(profile));localStorage.setItem(key,previous);location.reload()
+    })):''))
+  const el=$('#offline')
+  if('serviceWorker' in navigator)navigator.serviceWorker.getRegistration().then(r=>{el.textContent=r?.active?'Оболочка сохранена для работы без сети':'Автономный запуск ещё не подтверждён'}).catch(()=>el.textContent='Кэш недоступен')
+  else el.textContent='Кэш недоступен'
+}
+function about(){
+  modal('О приложении','<b>Тетрадь продавца 3.0 · 05</b><p>Тестовая версия для вымышленных данных. Журнал и фото хранятся в браузере. Сравнение снимков выполняется на устройстве.</p><p>Выгрузка включает имя, каталог с фото, закупки, все проведённые операции. Открытый чек, несохранённые поля и ключи доступа в файл не входят. Файл не зашифрован. Храните его у себя.</p>'+
+    btn('Скачать локальную копию',backup,'go')+btn('Проверить и открыть копию',restoreFile,'on')+'<small>Условия и политика для рабочего выпуска ещё не утверждены.</small>')
+}
+const time=x=>esc(x.actor)+' · '+new Date(x.at).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit',timeZone:profile.timeZone})
+const back=(label,fn)=>btn('← '+label,fn,'back')
+const pair=(title,value)=>'<div class="pair"><span>'+title+'</span><b>'+value+'</b></div>'
+const receipts=()=>shop.receipts??[]
+const receiptNo=r=>receipts().indexOf(r)+1
+const dateLabel=day=>esc(day.split('-').reverse().join('.'))
+function refund(r){
+  const items=r.lines.map(l=>({...l,left:refundQuote(shop,r.id,l.lineId)})).filter(l=>l.left>0n)
+  const fill=()=>items.forEach((l,i)=>$('#part'+i).value=q(l.left))
+  ask('Вернуть товар',back('Чек № '+receiptNo(r),()=>dayView(r.day,r.id))+btn('Весь остаток чека',fill,'on')+
+    items.map((l,i)=>'<section><b>'+name(l)+'</b><small>Возвращено '+q(l.amount-l.left)+' · доступно '+q(l.left)+'</small>'+field('part'+i,'Вернуть',items.length===1?q(l.left):'')+'</section>').join(''),'Проверить сумму',()=>{
+      const selected=items.map((l,i)=>({lineId:l.lineId,amount:qty(val('part'+i)||'0')})).filter(x=>x.amount)
+      check(selected.length,'Введите количество для возврата')
+      const parts=selected.map(x=>refundQuote(shop,r.id,x.lineId,x.amount))
+      const paid=sum(parts,x=>x.refund)
+      ask('Возврат · '+money(paid),parts.map(x=>pair(name(x)+' × '+q(x.amount),money(x.refund))).join(''),'Вернуть '+money(paid),async()=>{
+        await commit('refundMany',{receiptId:r.id,items:parts.map(({lineId,amount,refund})=>({lineId,amount,paid:refund}))})
+        dayView(r.day,r.id)
+      })
+    })
+}
+function summary(d){
+  const stock=stockReport(shop)
+  return '<section class="summary">'+
+    '<details><summary>'+pair('Выручка',money(d.revenue))+'</summary>Продажи '+money(d.turnover)+' − возвраты '+money(d.paid)+'</details>'+
+    '<details><summary>'+pair('Себестоимость'+(d.missing.length?' · частично':''),money(d.cost))+'</summary>Стоимость проданных товаров за вычетом возвращённых. Списания отдельно · '+money(d.loss)+(d.unknownLoss?' (частично)':'')+'</details>'+
+    '<details><summary>'+pair('Остаток сейчас',money(stock.retail)+' / '+money(stock.value))+'</summary>В розницу / в закупе. Только известные цены.'+stock.missing.map(p=>'<p>'+name(p)+' · '+(p.value==null?'нет стоимости ':'')+(p.sell==null?'нет цены продажи':'')+'</p>').join('')+'</details>'+
+    '<details><summary>'+pair(d.missing.length?'Прибыль неполная':'Валовая прибыль',money(d.profit))+'</summary>Выручка минус себестоимость по строкам с известной стоимостью.'+d.missing.map(l=>'<p>'+name(l)+' · стоимость неизвестна</p>').join('')+'</details></section>'
+}
+function dayView(day,id){
+  const d=dayReport(shop,day)
+  modal(dateLabel(day),back('Отчёт',report)+pair('Продаж · '+d.receipts.length+'     Возвратов · '+d.refunds,money(d.revenue))+
+    input('filter','Поиск чеков','',false)+d.receipts.map(r=>{
+      const can=r.lines.some(l=>refundQuote(shop,r.id,l.lineId)>0n)
+      return '<details name="checks" class="check" '+(r.id===id?'open':'')+'><summary>№ '+receiptNo(r)+' · '+time(r)+' · <b>'+money(r.revenue)+'</b></summary>'+
+        r.lines.map(l=>'<section>'+name(l)+' · '+q(l.amount)+' × '+money(l.sell)+' = '+money(l.revenue)+
+        '<small>Можно вернуть · '+q(refundQuote(shop,r.id,l.lineId))+'</small>'+
+        (shop.returns??[]).filter(x=>x.lineId===l.lineId).map(x=>'<small>'+dateLabel(x.day)+' · возвращено '+q(x.amount)+' на '+money(x.paid)+'</small>').join('')+'</section>').join('')+
+        (can?btn('Вернуть товар',()=>refund(r),'on'):'<p>Возвращено полностью</p>')+'</details>'
+    }).join('')+'<p id="none" '+(d.receipts.length?'hidden':'')+'>Пока нет чеков</p>'+
+    (d.returns.length?'<h3>Возвраты</h3>':'')+d.returns.map(x=>{
+      const r=receipts().find(r=>r.id===x.receiptId)
+      return btn(name(x)+' · '+money(x.paid)+' → № '+receiptNo(r)+' от '+dateLabel(r.day),()=>dayView(r.day,r.id),'on')
+    }).join(''))
   $('#filter').oninput=e=>{
-    for(const d of dialog.querySelectorAll('.check'))d.hidden=!norm(d.textContent).includes(norm(e.target.value))
+    for(const el of dialog.querySelectorAll('.check'))el.hidden=!norm(el.textContent).includes(norm(e.target.value))
     $('#none').hidden=!!dialog.querySelector('.check:not([hidden])');$('#none').textContent='Ничего не найдено'
   }
+  dialog.querySelector('.check[open]')?.scrollIntoView({block:'nearest'})
+}
+function deliveries(){
+  const items=(shop.incoming??[]).slice().reverse()
+  modal('Пополнения склада',back('Отчёт',report)+([...new Set(items.map(x=>x.day))].map(day=>
+    '<details><summary>'+dateLabel(day)+'</summary>'+items.filter(x=>x.day===day).map(x=>'<section>'+pair(time(x),x.sum==null?'Сумма неполная':money(x.sum))+x.lines.map(l=>'<p>'+name(l)+' · '+q(l.amount)+' × '+money(l.buy)+' = '+money(l.sum)+'</p>').join('')+'</section>').join('')+'</details>').join('')||'<p>Поступлений пока нет</p>'))
+}
+function report(){
+  const now=today(),d=dayReport(shop,now)
+  const days=[...new Set([now,...receipts().concat(shop.returns??[]).map(x=>x.day)])].sort().reverse()
+  modal('Отчёт','<small>Сегодня · '+dateLabel(now)+'</small>'+summary(d)+'<h3>Чеки</h3>'+
+    days.map(day=>{
+      const x=day===now?d:dayReport(shop,day)
+      return btn(pair(dateLabel(day),money(x.revenue))+'<small>Продаж · '+x.receipts.length+'   Возвратов · '+x.refunds+'</small>',()=>dayView(day),'day')
+    }).join('')+'<h3>Популярные товары</h3>'+(d.popular.slice(0,5).map(p=>pair(name(p),money(p.revenue))).join('')||'<p>Сегодня продаж пока нет</p>')+btn('Пополнения склада',deliveries,'on'))
 }
 try{
   profile=JSON.parse(localStorage.getItem(key))
-  if(profile){db=await openLocal(profile);await load(true)}else intro()
-}catch(e){main.textContent='Не удалось открыть локальную копию. '+e.message}
+  if(profile){
+    db=await openLocal(profile)
+    const saved=await db.shopping()
+    if(saved){draft=saved.draft;for(const [k,v] of saved.edits)edits.set(k,v)}
+    await load(true)
+  }else intro()
+}catch(e){
+  main.textContent='Не удалось открыть локальную копию. '+e.message
+  main.insertAdjacentHTML('beforeend',btn('Открыть файл резервной копии',restoreFile,'on'))
+}
+
+function fitGrid(){
+  const available=main.clientWidth-16
+  const root=parseFloat(getComputedStyle(document.documentElement).fontSize)
+  const digits=Math.max(1,...(shop?.products??[]).map(p=>String((p.sell??0n)/100n).length))
+  const min=Math.max(102,root*5.9,root*(digits*.72+2.9))
+  const preferred=Number(localStorage.getItem('tetrad04.cols')||3)
+  const count=Math.max(1,Math.min(preferred,Math.floor((available+6)/(min+6))))
+  main.style.setProperty('--fit',String(count))
+  main.style.setProperty('--bottom',($('footer')?.offsetHeight??0)+'px')
+}
+new ResizeObserver(fitGrid).observe(main)
+if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(()=>toast('Не удалось сохранить оболочку для запуска без сети'))

@@ -25,6 +25,14 @@ export function operate(shop,e) {
   const plan=plans.find(x=>x.id===planId)
   const item=products.get(productId)
   const result=()=>({...shop,products:[...products.values()],plans,deferred})
+  if(type==='refundMany'){
+    check(e.items?.length && new Set(e.items.map(l=>l.lineId)).size===e.items.length,'Проверьте строки возврата')
+    return e.items.reduce((current,{lineId,amount,paid},index)=>{
+      const next=operate(current,{...meta,type:'refund',id:id+'/'+index,receiptId:e.receiptId,lineId,amount,paid})
+      next.returns.at(-1).group=id
+      return next
+    },shop)
+  }
   if(type==='refund') {
     const r=refundQuote(shop,e.receiptId,e.lineId,e.amount)
     check(e.paid===r.refund,'Сумма изменилась, проверьте возврат')
@@ -74,20 +82,20 @@ export function operate(shop,e) {
     return result()
   }
   if(type==='edit') {
-    check(item && e.name?.trim(),'Укажите название')
+    check(item && !item.hidden && (e.name?.trim()||e.photo),'Укажите название')
     money(e.sell); amount(e.target,true)
     products.set(productId,{...item,name:e.name,description:e.description,sell:e.sell,target:e.target,photo:e.photo})
     return result()
   }
   if(type==='correct') {
-    check(item && item.balance===e.before,'Остаток изменился')
+    check(item && !item.hidden && item.balance===e.before,'Остаток изменился')
     amount(e.amount,true)
     const delta=e.amount-item.balance
     check(delta!==0n,'Количество не изменилось')
     money(e.buy)
     const next=delta>0n?receive(item,delta,e.buy,item.sell):sale({...item,sell:0n},-delta,true).item
     products.set(productId,{...item,balance:next.balance,value:next.value})
-    return {...result(),corrections:[...(shop.corrections??[]),{...meta,productId,delta,before:item.balance,after:e.amount,buy:e.buy}]}
+    return {...result(),corrections:[...(shop.corrections??[]),{...meta,productId,delta,before:item.balance,after:e.amount,buy:e.buy,reason:e.reason}]}
   }
   if(type==='removeStock'||type==='hide') {
     const lines=[]

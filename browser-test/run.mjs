@@ -1,3 +1,4 @@
+import {encodeBackup,decodeBackup} from '../src/backup.mjs'
 import {stage} from '../src/migration.mjs'
 import {manifest,reconcile} from '../src/audit.mjs'
 import {openLocal} from '../src/storage.mjs'
@@ -99,6 +100,25 @@ async function run() {
   expect((await restore(copy,profile)).receipts[0].lines[0].cost===900n,'Снимок содержит себестоимость чека')
   const replayed=await twin.inspect(true)
   expect((await snapshot(replayed.shop)).hash===copy.hash,'Полное повторение журнала')
+  const saved=await encodeBackup(await db.archive(),'Тест')
+  const parsed=await decodeBackup(saved)
+  const restored=await openLocal({...profile,copy:crypto.randomUUID()})
+  sessions.push(restored)
+  await restored.importArchive(parsed.data)
+  expect((await snapshot((await restored.inspect(true)).shop)).hash===copy.hash,'Копия 05 повторяет остатки и историю')
+  expect(await fails(()=>restored.importArchive(parsed.data)),'Запрет перезаписи существующей лавки')
+  expect(await fails(()=>decodeBackup(saved.replace('Тест','Иное'))),'Повреждённая выгрузка отклонена')
+  await restored.shopping({draft:{name:'Чай',a:'3'},edits:[]})
+  expect((await restored.shopping()).draft.a==='3','Черновик закупки сохранён')
+  await restored.editDraft('temp',[line(1000n)],0)
+  await restored.editDraft('temp',[],1)
+  expect((await restored.inspect(true)).undo[0].amount===1000n,'Отмена очистки доступна после восстановления')
+  const refund=command('refundMany','back',{receiptId:end.shop.receipts[0].id,
+    items:[{lineId:end.shop.receipts[0].lines[0].lineId,amount:1000n,paid:1200n}]})
+  await restored.commit(refund,3)
+  await restored.commit(refund,3)
+  expect((await restored.inspect(true)).shop.products[0].balance===10000n,'Возврат после восстановления, повтор без задвоения')
+  expect((await db.inspect()).shop.products[0].balance===9000n,'Исходная лавка не изменена')
   await inject(state=>state.delete('current'))
   expect(await fails(()=>db.inspect()),'Нет пустого каталога при потере текущего снимка')
   expect((await snapshot((await db.inspect(true)).shop)).hash===copy.hash,'Восстановление после потери снимка')
