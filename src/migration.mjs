@@ -1,17 +1,10 @@
 // Offline staging only. Input: separately identified copies of ONE shop.
 // The first is the reconciled opening snapshot. Older copies supply history only.
-import {expand} from '../legacy/src/utils/checkpoint.ts'
-import {computePhotoHash} from '../legacy/src/utils/multiDeviceSync.ts'
+import {expand,computePhotoHash} from './legacy-format.mjs'
 import {check,price,qty,total} from './accounting.mjs'
 
-export function unique(rows) {
-  const map=new Map()
-  for (const x of rows) {
-    check(typeof x.id==='string' && x.id.trim() && !map.has(x.id),'Неверный или повторный ID')
-    map.set(x.id,x)
-  }
-  return map
-}
+import {unique,canonical} from './records.mjs'
+export {unique} from './records.mjs'
 
 export function stage(profile,copies,photos=new Map()) {
   check(profile.owner && profile.shopId && copies.length,'Нет профиля или копии')
@@ -21,6 +14,11 @@ export function stage(profile,copies,photos=new Map()) {
     check(owner===profile.owner && shopId===profile.shopId,'Чужая копия')
     if(data.version===2) {
       check(base && baseId && data.base===baseId,'Нет исходного снимка')
+      for(const group of ['products','shoppingNotes','movements']) {
+        unique(base[group])
+        const put=unique(data[group].put)
+        check(!data[group].remove.some(id=>put.has(id)),'Конфликт снимка')
+      }
       data=expand(base,data)
     }
     check(data.version===1 && data.deviceId && data.updatedAt && data.deletedMovements &&
@@ -31,12 +29,39 @@ export function stage(profile,copies,photos=new Map()) {
     return data
   })
   const current=states[0]
+  const cutoff=Date.parse(current.updatedAt)
+  check(Number.isFinite(cutoff),'Нет границы переноса')
+  const signatures=states.map(s=>canonical({
+    deviceId:s.deviceId,updatedAt:s.updatedAt,complete:s.completeJournal===true
+  }))
+  const sources=[...new Set(signatures)].sort().map(s=>JSON.parse(s))
+  const productsAtCutoff=unique(current.products),plansAtCutoff=unique(current.shoppingNotes)
+  for(const s of states) {
+    if(!(Date.parse(s.updatedAt)<=cutoff)) issues.add('cutoff:'+s.deviceId)
+    if(s!==current) {
+      for(const p of s.products) {
+        const old=productsAtCutoff.get(p.id)
+        if(!old && !Object.hasOwn(current.deletedProducts,p.id)) issues.add('missing-product:'+p.id)
+        if(old && (Date.parse(p.updatedAt)>Date.parse(old.updatedAt) ||
+          p.updatedAt===old.updatedAt && canonical(p)!==canonical(old))) issues.add('product:'+p.id)
+      }
+      for(const n of s.shoppingNotes) {
+        if(!plansAtCutoff.has(n.id) && !Object.hasOwn(current.deletedNotes,n.id)) issues.add('missing-plan:'+n.id)
+        if(plansAtCutoff.has(n.id) && canonical(plansAtCutoff.get(n.id))!==canonical(n))
+          issues.add('plan-version:'+n.id)
+      }
+      for(const id of Object.keys(s.deletedProducts)) if(productsAtCutoff.has(id)) issues.add('deleted-product:'+id)
+      for(const id of Object.keys(s.deletedNotes)) if(plansAtCutoff.has(id)) issues.add('deleted-plan:'+id)
+    }
+    if(s.completeJournal!==true && s.completeJournal) issues.add('journal:'+s.deviceId)
+  }
   for(const s of states) for(const m of s.movements) {
     if(deleted.has(m.id)) continue
+    if(!(Date.parse(m.createdAt)<=cutoff)) issues.add('date:'+m.id)
     if(!m.productId || !m.createdAt || !Number.isFinite(m.delta) || !['sale','incoming'].includes(m.type))
       issues.add('movement:'+m.id)
     const prev=history.get(m.id)
-    if(prev && JSON.stringify(prev)!==JSON.stringify(m)) issues.add('conflict:'+m.id)
+    if(prev && canonical(prev)!==canonical(m)) issues.add('conflict:'+m.id)
     if(!prev) history.set(m.id,structuredClone(m))
   }
   const products=current.products.map(p=>{
@@ -56,7 +81,11 @@ export function stage(profile,copies,photos=new Map()) {
       estimate:buy?total(q,buy):null,value:q===0n?0n:null}
   })
   const ids=unique(products)
+  const planned=new Set()
   const plans=current.shoppingNotes.map(n=>{
+    if(n.productId && planned.has(n.productId)) issues.add('duplicate-plan:'+n.productId)
+    if(n.productId) planned.add(n.productId)
+    if(!n.name && !n.imageDataUrl && !n.productId) issues.add('empty-plan:'+n.id)
     check(!Object.hasOwn(current.deletedNotes,n.id),'План одновременно удалён')
     if(n.productId && !ids.has(n.productId)) issues.add('plan:'+n.id)
     return {id:n.id,productId:n.productId??null,name:n.name,note:n.note,
@@ -65,6 +94,6 @@ export function stage(profile,copies,photos=new Map()) {
       legacyBuy:price(n.purchasePrice),legacySell:price(n.salePrice),marked:false,version:1}
   })
   return {schema:3,owner:profile.owner,shopId:profile.shopId,cutoff:current.updatedAt,
-    source:current.deviceId,products,plans,history:[...history.values()],deleted:[...deleted].sort(),
+    source:current.deviceId,sources,products,plans,history:[...history.values()],deleted:[...deleted].sort(),
     issues:[...issues],unknownCosts:products.filter(p=>p.value===null).length}
 }

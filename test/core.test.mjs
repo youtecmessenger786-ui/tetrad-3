@@ -111,7 +111,7 @@ test('К07. Дополнение 1500 движений без повтора и 
   assert.deepEqual(first,before)
   assert.equal(s.history.length,1501)
   assert.equal(s.products[0].balance,7000n)
-  assert.deepEqual(s.issues,['legacy1500'])
+  assert.deepEqual(s.issues,['legacy1500','product:m'])
   assert.equal(s.history.some(m=>m.receiptId||m.id==='gone'),false)
 })
 test('Снимок Дневника и его изменения v2',()=>{
