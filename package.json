@@ -1,0 +1,4 @@
+{
+  "name":"tetrad-3","private":true,"type":"module","engines":{"node":">=24"},
+  "scripts":{"test":"node --import ./test/legacy-loader.mjs --test legacy/tests/sync.test.ts test/*.test.mjs"}
+}
