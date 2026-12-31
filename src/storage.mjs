@@ -84,7 +84,12 @@ export async function openLocal(context) {
     const {type,id,actor,at}=command
     check([id,actor,at].every(x=>typeof x==='string'&&x.trim()) &&
       command.owner===owner && command.shopId===shopId && command.device===device,'Чужая операция')
-    const allowed={sale:['revision','confirmZero'],plan:['productId','planId','automatic'],
+    const allowed={
+      savePlan:['planId','productId','name','description','photo','amount','buy','sell','version','marked','automatic'],
+      dismiss:['productId','planId','version'],undoDismiss:['original'],unmark:['selection'],
+      edit:['productId','name','description','photo','target','sell'],correct:['productId','before','amount','buy'],
+      refund:['receiptId','lineId','paid','amount'],batchPlan:['items'],removeStock:['items'],hide:['items'],undoStock:['original'],
+      sale:['revision','confirmZero'],plan:['productId','planId','automatic'],
       mark:['planId','version','marked'],accept:['selection'],clear:['selection']}
     check(Object.hasOwn(allowed,type) && Object.keys(command).every(k=>
       ['type','id','actor','at','owner','shopId','device',...allowed[type]].includes(k)),'Неверная команда')
@@ -108,6 +113,10 @@ export async function openLocal(context) {
         check(cart && cart.id===id && cart.revision===command.revision,'Чек изменился')
         event.lines=cart.lines
         draft.delete('cart')
+      }
+      if(type==='hide') {
+        const cart=await read(draft.get('cart'))
+        check(!cart?.lines.some(l=>command.items.some(p=>p.id===l.productId)),'Товар находится в чеке')
       }
       const next=applyLocal(shop,event)
       if(type==='sale') event.receipt=next.receipts.at(-1)

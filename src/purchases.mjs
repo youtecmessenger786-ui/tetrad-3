@@ -11,6 +11,7 @@ export function list(shop,day) {
     }
   }
   for(const item of shop.products) {
+    if(item.hidden) continue
     const p=byProduct.get(item.id)
     const {rank,amount}=suggestion(item)
     if(!p && (rank===2 || day && shop.deferred?.some(d=>d.productId===item.id && d.day===day))) continue
@@ -62,7 +63,7 @@ export function accept(shop,command) {
     const {amount,buy,sell}=plan
     const productId=plan.productId??('new:'+id)
     check(plan.productId ? products.has(productId) : !products.has(productId),'Проверьте товар')
-    const item=products.get(productId)??{id:productId,name:plan.name,photo:plan.photo,
+    const item=products.get(productId)??{id:productId,name:plan.name,photo:plan.photo,description:plan.description,
       balance:0n,value:0n,target:0n,sell:null}
     check(item.name || item.photo,'Добавьте название или фото')
     const next=receive(item,amount,buy,sell??item.sell)

@@ -1,3 +1,4 @@
+import {operate} from './operations.mjs'
 import {check,sale} from './accounting.mjs'
 import {accept,mark,planFor,clearManual} from './purchases.mjs'
 import {canonical,unique} from './records.mjs'
@@ -34,7 +35,7 @@ function sell(shop,event) {
   const products=unique(shop.products)
   const lines=draftLines(event.lines).map((line,index)=>{
     const p=products.get(line.productId)
-    check(p && p.sell===line.sell,'Изменилась цена')
+    check(p && !p.hidden && p.sell===line.sell,'Изменилась цена')
     const {item,revenue,cost}=sale(p,line.amount,event.confirmZero===true)
     products.set(p.id,item)
     return {...line,lineId:event.id+'/'+index,name:p.name,revenue,cost}
@@ -62,7 +63,7 @@ export function applyLocal(shop,event) {
       result=accept(shop,{id,owner,shopId,actor,device,at,day,selection})
       break
     }
-    default: throw Error('Неизвестная операция')
+    default: result=operate(shop,event)
   }
   return {...result,queue:[...(shop.queue??[]),id],
     unknownCosts:result.products.filter(p=>p.value===null).length}
