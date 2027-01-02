@@ -19,7 +19,7 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
 self.addEventListener('fetch',event=>{
   const req=event.request
   const asset=new URL(req.url)
-  if(asset.search==='?v=06')asset.search=''
+  if(asset.search==='?v=07')asset.search=''
   if(asset.search==='?demo=1'&&req.mode==='navigate')asset.search=''
   if(req.method!=='GET'||!shell.has(asset.href))return
   event.respondWith((async()=>{

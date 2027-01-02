@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>Проверка фотографий 07</title>
+<p>Запускать в отдельном тестовом профиле с новой учебной лавкой.</p>
+<output>Проверка…</output><br>
+<iframe width="356" height="940" style="color-scheme:light"></iframe>
+<iframe width="390" height="940" style="color-scheme:dark"></iframe>
+<script type="module">
+async function verify(frame){
+  frame.src='../dist/?demo=1'
+  await new Promise(resolve=>frame.onload=resolve)
+  const doc=frame.contentDocument
+  for(let i=0;i<100&&!doc.querySelector('article');i++)await new Promise(r=>setTimeout(r,50))
+  const images=[...doc.querySelectorAll('article .pic img')]
+  if(images.length!==9)throw Error('Фото на витрине: '+images.length+' из 9')
+  for(const img of images){
+    await img.decode()
+    if(!img.naturalWidth||!img.width||img.width!==img.height||!img.src.startsWith('data:image/'))throw Error('Проверьте изображение')
+  }
+  if(frame.contentWindow.matchMedia('(prefers-color-scheme: dark)').matches!==(frame.style.colorScheme==='dark'))throw Error('Проверьте схему')
+  return frame.width+' px · 9/9'
+}
+const out=document.querySelector('output')
+try{
+ const results=[]
+ for(const frame of document.querySelectorAll('iframe'))results.push(await verify(frame))
+ out.textContent=results.join(' | ')
+}catch(e){out.textContent=e.message;throw e}
+</script>
