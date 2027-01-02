@@ -129,6 +129,24 @@ async function run() {
   await inject(state=>state.put({...initial,products:[]},'opening'))
   expect(await fails(()=>db.inspect(true)),'Повреждённый начальный снимок отклонён')
   expect((await snapshot((await db.inspect()).shop)).hash===copy.hash,'Исправная копия не заменена')
+  // Separate scratch profile: rounded zero and draft backup.
+  const zProfile={...profile,shopId:'zero-'+crypto.randomUUID()}
+  const zero=await open(zProfile)
+  const opening={schema:3,owner:zProfile.owner,shopId:zProfile.shopId,products:[{id:'tiny',name:'Tiny',balance:1000n,value:1n,sell:1n,target:1000n}],plans:[],history:[],issues:[],unknownCosts:0}
+  await zero.initialize(opening)
+  await zero.editDraft('z1',[{productId:'tiny',amount:100n,sell:1n}],0)
+  const z={...zProfile,actor:'QA',id:'z1',type:'sale',at,revision:1}
+  delete z.timeZone
+  expect(await fails(()=>zero.commit(z)),'Нулевая сумма без подтверждения заблокирована')
+  expect((await zero.inspect()).cart.lines[0].amount===100n,'Неудачная запись сохраняет чек')
+  await zero.shopping({draft:{name:'QA draft',a:'7'},edits:[]})
+  const archive=await decodeBackup(await encodeBackup(await zero.archive(),'QA'))
+  const copyProfile={...zProfile,copy:crypto.randomUUID()}
+  const zeroCopy=await open(copyProfile)
+  await zeroCopy.importArchive(archive.data)
+  expect((await zeroCopy.inspect()).cart.lines[0].amount===100n&&(await zeroCopy.shopping()).draft.name==='QA draft','Копия восстанавливает чек и черновик закупки')
+  await zero.commit({...z,confirmZero:true})
+  expect((await zero.inspect()).shop.products[0].balance===900n,'Подтверждённая нулевая строка записана один раз')
   log('PASS')
 }
 run().catch(e=>log('FAIL '+e.message+' '+e.stack)).finally(()=>sessions.forEach(db=>db.close()))

@@ -27,3 +27,16 @@ export function stockReport(shop){
   return {value:sum(items,p=>p.value??0n),retail:sum(items,p=>total(p.balance,p.sell)??0n),
     missing:items.filter(p=>p.value==null||p.sell==null)}
 }
+
+// Day list needs only grouped totals; avoid replaying every report for all dates.
+export function historyDays(shop,today){
+  const days=new Map()
+  const get=day=>{
+    if(!days.has(day))days.set(day,{day,revenue:0n,receipts:0,groups:new Set()})
+    return days.get(day)
+  }
+  get(today)
+  for(const r of shop.receipts??[]){const d=get(r.day);d.revenue+=r.revenue;d.receipts++}
+  for(const r of shop.returns??[]){const d=get(r.day);d.revenue-=r.paid;d.groups.add(r.group??r.id)}
+  return [...days.values()].sort((a,b)=>b.day.localeCompare(a.day)).map(({groups,...d})=>({...d,refunds:groups.size}))
+}

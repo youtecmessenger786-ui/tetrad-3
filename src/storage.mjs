@@ -1,5 +1,5 @@
 import {digest} from './snapshot.mjs'
-import {check} from './accounting.mjs'
+import {check,total} from './accounting.mjs'
 import {canonical} from './records.mjs'
 import {applyLocal,draftLines,replay,validateOpening} from './ledger.mjs'
 
@@ -117,6 +117,9 @@ export async function openLocal(context) {
       if(type==='sale') {
         const cart=await read(draft.get('cart'))
         check(cart && cart.id===id && cart.revision===command.revision,'Чек изменился')
+        // New writes require explicit confirmation of any rounded zero line.
+        // Historical journals keep their original rules during replay.
+        check(command.confirmZero===true||cart.lines.every(l=>total(l.amount,l.sell)>0n),'Подтвердите нулевую сумму')
         event.lines=cart.lines
         draft.delete('cart')
       }
@@ -171,25 +174,44 @@ export async function openLocal(context) {
     })
   }
   async function archive(){
-    return transaction('readonly',async({state,events})=>{
+    return transaction('readonly',async({state,events,draft})=>{
       const m=await meta(state)
       const opening=await read(state.get('opening')),journal=await read(events.getAll())
       const verified=replay(opening,journal,m.seq,device)
       check(canonical(verified)===canonical(await read(state.get('current'))),'Требуется восстановление')
-      return {opening,journal,meta:m}
+      const drafts={}
+      for(const k of ['cart','undo','shopping']){
+        const value=await read(draft.get(k))
+        if(value!==undefined)drafts[k]=value
+      }
+      return {opening,journal,meta:m,drafts}
     })
   }
-  async function importArchive({opening,journal,meta:m}){
+  async function importArchive({opening,journal,meta:m,drafts={}}){
     check(m.device===device && m.owner===owner && m.shopId===shopId && m.timeZone===timeZone &&
       m.schema===3 && m.openingHash===await digest(canonical(opening)),'Чужая или повреждённая копия')
     validateOpening(opening,{owner,shopId})
     const shop=replay(opening,journal,m.seq,device)
-    return transaction('readwrite',async({state,events,pending})=>{
+    const saved={}
+    check(drafts&&typeof drafts==='object'&&!Array.isArray(drafts),'Неверный черновик')
+    if(drafts.cart){
+      const {id,revision,lines}=drafts.cart
+      check(typeof id==='string'&&id&&Number.isSafeInteger(revision)&&revision>0&&!journal.some(e=>e.id===id),'Неверный чек')
+      saved.cart={id,revision,lines:draftLines(lines)}
+    }
+    if(drafts.undo)saved.undo=draftLines(drafts.undo)
+    if(drafts.shopping){
+      const {draft:entry,edits}=drafts.shopping
+      check(entry&&typeof entry==='object'&&!Array.isArray(entry)&&Array.isArray(edits)&&edits.every(x=>Array.isArray(x)&&x.length===2&&typeof x[0]==='string'&&x[1]&&typeof x[1]==='object'),'Неверный черновик закупки')
+      saved.shopping={draft:entry,edits}
+    }
+    return transaction('readwrite',async({state,events,pending,draft})=>{
       check(await read(state.count())===0,'Восстановление доступно только в отдельной копии')
       state.add(opening,'opening')
       state.add(shop,'current')
       state.add(m,'meta')
       for(const e of journal){events.add(e,e.seq);pending.add(e.seq,e.id)}
+      for(const [k,v] of Object.entries(saved))draft.add(v,k)
     })
   }
   return {initialize,editDraft,commit,inspect,shopping,archive,importArchive,close}
