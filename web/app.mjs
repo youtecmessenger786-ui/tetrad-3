@@ -271,7 +271,7 @@ function details(p){
   modal(name(p),'<p>Остаток · '+q(p.balance)+' &nbsp; Продажа · '+money(p.sell)+'</p>'+row(btn(photo(image),()=>capture(s=>{image=s;$('#img button').innerHTML=photo(s);dialog.querySelector('details').open=true}),'icon'),' <small>'+(p.lastBuyAt?'Последняя закупка · '+money(p.lastBuy)+' · '+new Date(p.lastBuyAt).toLocaleDateString(locale,{timeZone:profile.timeZone}):'Ещё не закупали · цена '+money(p.lastBuy))+'</small>').replace('class="row"','id="img" class="row"')+
     (p.description?'<p>'+esc(p.description)+'</p>':'')+
     (related.length?'<h3>Похожие в наличии</h3>'+related.map(x=>btn('<span class="match">'+photo(x.photo)+'<span>'+name(x)+' · '+money(x.sell)+'</span></span>',()=>details(x))).join(''):'')+
-    (p.balance<=0n?btn('Открыть в закупках',async()=>{await send([p]);tab(true)},'go'):'')+'<details><summary>Изменить товар</summary>'+field('title','Название',p.name,false)+field('desc','Описание',p.description,false)+row(field('price','Цена продажи',num(p.sell)),field('target','Запас',q(p.target)))+
+    (p.balance<=0n?btn('Открыть в закупках',async()=>{await send([p]);tab(true)},'go'):'')+'<details><summary>Изменить товар</summary>'+field('title','Название',p.name,false)+field('desc','Описание',p.description,false)+row(field('price','Цена продажи',pretty(p.sell)),field('target','Запас',q(p.target)))+
     btn('Сохранить',()=>commit('edit',{productId,name:val('title'),photo:image,description:val('desc'),target:qty(val('target')),sell:price(val('price'))}),'go')+
     correctButton(p)+'</details>'+
     (p.balance>0n?btn('В закупки',()=>send([p]),'on'):'')+(!lines.length?btn('Выбрать товар',()=>{dialog.close();toggle(p)}):''))
@@ -319,7 +319,7 @@ function results(){
   if(draft.new||!s&&!matches)return ''
   return (matches?.[0]?.confidence==='low'?'<p>Возможные совпадения. Проверьте упаковку.</p>':matches?'<p>Похожие по фото</p>':'')+all.slice(0,4).map(p=>btn('<span class="match">'+photo(p.photo)+'<span>'+name(p)+'<small>Осталось '+q(p.balance)+(p.target>0n?' · до '+q(p.target):'')+' · продажа '+money(p.sell)+' · закупка '+money(p.lastBuy)+(p.lastBuyAt?' от '+new Date(p.lastBuyAt).toLocaleDateString(locale,{timeZone:profile.timeZone}):'')+'</small></span></span>',()=>{
     const r=rows.find(x=>x.productId===p.id)
-    draft={...draft,entered:draft.name||'',name:p.name,productId:p.id,a:q(r?.amount??(p.target>p.balance?p.target-p.balance:null)),b:num(r?.buy??p.lastBuy),s:num(r?.sell??p.sell),...draft.typed}
+    draft={...draft,entered:draft.name||'',name:p.name,productId:p.id,a:q(r?.amount??(p.target>p.balance?p.target-p.balance:null)),b:pretty(r?.buy??p.lastBuy),s:pretty(r?.sell??p.sell),...draft.typed}
     persist()
     draw()
   })).join('')
@@ -340,7 +340,7 @@ function persist(){
 const rid=r=>r.productId||r.id
 function values(r){
   const p=product(r.productId)
-  return edits.get(rid(r))??{a:q(r.amount),b:num(r.id?r.buy:p?.lastBuy),s:num(r.sell??p?.sell)}
+  return edits.get(rid(r))??{a:q(r.amount),b:pretty(r.id?r.buy:p?.lastBuy),s:pretty(r.sell??p?.sell)}
 }
 function numbers(v,i){
   return input('a'+i,'Кол-во',v.a)+input('b'+i,'Закуп',v.b)+input('s'+i,'Продажа',v.s)

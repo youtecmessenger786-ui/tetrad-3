@@ -1,7 +1,8 @@
 // Test-only page, never included in the accepted application release.
 const out=document.querySelector('#result'),frame=document.querySelector('#shop')
-let count=0
+let count=0, failures=0
 function check(ok,label){if(!ok)throw Error(label);out.textContent+='\n✓ '+(++count)+' '+label}
+function layout(ok,label){if(ok)check(ok,label);else{failures++;out.textContent+='\n✗ '+label}}
 const wait=async(fn,label='')=>{for(let i=0;i<160;i++){try{let x=fn();if(x)return x}catch{}await new Promise(r=>setTimeout(r,60))}throw Error('Timeout '+label)}
 const doc=()=>frame.contentDocument
 const q=s=>doc().querySelector(s)
@@ -21,7 +22,7 @@ const restart=async()=>{await load(frame);await wait(()=>q('article')||q('.compo
 const setPhoto=async dataUrl=>{
  const w=frame.contentWindow,old=w.HTMLInputElement.prototype.click
  const blob=await (await fetch(dataUrl)).blob()
- try{w.HTMLInputElement.prototype.click=function(){if(this.type!=='file')return old.call(this);const transfer=new w.DataTransfer();transfer.items.add(new w.File([blob],'qa.webp',{type:blob.type}));this.files=transfer.files;this.dispatchEvent(new w.Event('change',{bubbles:true}))}
+ try{w.HTMLInputElement.prototype.click=function(){if(this.type!=='file')return old.call(this);const transfer=new w.DataTransfer();transfer.items.add(new w.File([blob],'qa.webp',{type:blob.type}));this.files=transfer.files;const input=this;w.setTimeout(()=>input.dispatchEvent(new w.Event('change',{bubbles:true})),20)}
  await act(button('Поиск по фото'))
  }finally{w.HTMLInputElement.prototype.click=old}
 }
@@ -38,14 +39,14 @@ try{
  for(const width of widths){
    frame.width=String(width);await new Promise(r=>setTimeout(r,150))
    let photo=q('article .pic').getBoundingClientRect(),root=doc().documentElement
-   check(root.scrollWidth<=root.clientWidth&&Math.abs(photo.width-photo.height)<1,'Квадратные фото и отсутствие горизонтальной прокрутки '+width+'px')
+   layout(root.scrollWidth<=root.clientWidth&&Math.abs(photo.width-photo.height)<1,'Квадратные фото и отсутствие горизонтальной прокрутки '+width+'px')
    let small=qa('header button,article button,footer button').filter(e=>e.offsetWidth>0&&e.offsetHeight>0&&(e.offsetWidth<44||e.offsetHeight<44))
-   check(!small.length,'Зоны касания 44×44 '+width+'px '+small.map(x=>x.getAttribute('aria-label')+' '+x.offsetWidth+'×'+x.offsetHeight).join(', '))
+   layout(!small.length,'Зоны касания 44×44 '+width+'px '+small.map(x=>x.getAttribute('aria-label')+' '+x.offsetWidth+'×'+x.offsetHeight).join(', '))
  }
  frame.width='390';await new Promise(r=>setTimeout(r,150))
  const light=frame.contentWindow.getComputedStyle(doc().body).backgroundColor
  frame.style.colorScheme='dark';await new Promise(r=>setTimeout(r,150))
- check(frame.contentWindow.getComputedStyle(doc().body).backgroundColor!==light,'Тёмная тема автоматически')
+ layout(frame.contentWindow.getComputedStyle(doc().body).backgroundColor!==light,'Тёмная тема автоматически')
  frame.style.colorScheme='light'
  await report();check(txt().includes('66')&&txt().includes('16,5'),'Начальная выручка 66, прибыль 16,5')
  await act(button('Назад к товарам'))
@@ -63,7 +64,7 @@ try{
  await restart();await buying()
  check(txt().includes('до 10')&&qa('main>section').length===3,'Автоматический список закупок и ориентир')
  const juice=row('Сок яблочный')
- await act(button('Купил?',juice));await wait(()=>q('footer .go'))
+ fill('#'+juice().querySelector('input').id,'7');await act(button('Отменить изменения',juice));check(juice().querySelector('input').value==='10','Отмена изменения строки возвращает 10');await act(button('Купил?',juice));await wait(()=>q('footer .go'))
  await restart();await buying()
  check(juice()?.textContent.includes('✓ Купил'),'Отметка закупки восстановлена')
  await act(button('На склад'));await wait(()=>!juice(),'принят сок'); await goods();fill('#search','СОК')
@@ -74,7 +75,21 @@ try{
  await wait(()=>txt().includes('Похожие по фото')||txt().includes('Возможные совпадения'),'поиск по фото')
  check(q('article')?.textContent.includes('Сок яблочный')&&!q('.dock38'),'Совпадение по фото, без продажи')
  await act(button('Очистить поиск'))
- await buying();fill('#search','Подсолнечное масло QA');fill('#ad','7');fill('#bd','10');fill('#sd','15')
+ await buying();await setPhoto(img)
+ await wait(()=>txt().includes('Похожие по фото')||txt().includes('Возможные совпадения'),'фото в закупках')
+ check(txt().includes('Сок яблочный'),'Фото в закупках предлагает существующий товар')
+ const {available}=await import('../app/src/photo-help.mjs')
+ const modelAvailable=await available(frame.contentWindow.LanguageModel)
+ out.textContent+='\n· Встроенная модель: '+(modelAvailable?'доступна':'недоступна в этом браузере, без загрузки')
+ if(!modelAvailable){
+   await act(button('Проверить фото'))
+   await act(button('Предложить название по фото'))
+   await wait(()=>q('dialog[open]')?.innerText.includes('Подходит?'),'алгоритм без модели')
+   check(q('dialog[open]').innerText.includes('Применить'),'Локальная подсказка без модели, требуется подтверждение')
+   await act(button('Отмена'))
+ }
+ await act(button('Очистить поиск'))
+ fill('#search','Подсолнечное масло QA');fill('#ad','7');fill('#bd','10');fill('#sd','15')
  await act(button('Добавить'));await wait(row('Подсолнечное масло QA'))
  check(true,'Новый план без фото')
  await act(button('Купил?',row('Подсолнечное масло QA')));await act(button('На склад'));await wait(()=>!row('Подсолнечное масло QA')())
@@ -93,5 +108,5 @@ try{
  const en=document.querySelector('#english');await load(en,'../en-app/?demo=1')
  await wait(()=>en.contentDocument.querySelector('article'),'english')
  check(en.contentDocument.documentElement.lang==='en'&&en.contentDocument.body.innerText.includes('Products'),'Английский интерфейс, 9 товаров')
- out.textContent+='\nPASS ALL '+count
+ out.textContent+='\n'+(failures?'FAIL layout '+failures:'PASS ALL')+' '+count
 }catch(e){out.textContent+='\nFAIL '+e.message+'\n'+e.stack;console.error(e)}
