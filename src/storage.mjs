@@ -193,16 +193,27 @@ export async function openLocal(context) {
     validateOpening(opening,{owner,shopId})
     const shop=replay(opening,journal,m.seq,device)
     const saved={}
+    const ids=new Set(shop.products.map(p=>p.id))
+    const verifiedLines=lines=>{
+      const clean=draftLines(lines)
+      check(clean.every(l=>ids.has(l.productId)),'Неверный чек')
+      return clean
+    }
     check(drafts&&typeof drafts==='object'&&!Array.isArray(drafts),'Неверный черновик')
     if(drafts.cart){
       const {id,revision,lines}=drafts.cart
       check(typeof id==='string'&&id&&Number.isSafeInteger(revision)&&revision>0&&!journal.some(e=>e.id===id),'Неверный чек')
-      saved.cart={id,revision,lines:draftLines(lines)}
+      saved.cart={id,revision,lines:verifiedLines(lines)}
     }
-    if(drafts.undo)saved.undo=draftLines(drafts.undo)
+    if(drafts.undo)saved.undo=verifiedLines(drafts.undo)
     if(drafts.shopping){
       const {draft:entry,edits}=drafts.shopping
       check(entry&&typeof entry==='object'&&!Array.isArray(entry)&&Array.isArray(edits)&&edits.every(x=>Array.isArray(x)&&x.length===2&&typeof x[0]==='string'&&x[1]&&typeof x[1]==='object'),'Неверный черновик закупки')
+      const textFields=['name','description','photo','entered','a','b','s','productId']
+      check(textFields.every(k=>entry[k]===undefined||typeof entry[k]==='string')&&
+        (entry.new===undefined||typeof entry.new==='boolean')&&
+        (!entry.typed||['a','b','s'].every(k=>entry.typed[k]===undefined||typeof entry.typed[k]==='string'))&&
+        edits.every(([,v])=>['a','b','s'].every(k=>v[k]===undefined||typeof v[k]==='string')),'Неверный черновик закупки')
       saved.shopping={draft:entry,edits}
     }
     return transaction('readwrite',async({state,events,pending,draft})=>{

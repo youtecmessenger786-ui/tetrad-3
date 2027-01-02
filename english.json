@@ -63,7 +63,7 @@
   "Сведения ·": "Details ·",
   "Сведения о": "Details for",
   "На складе": "In stock",
-  "Исправить остаток ·": "Adjust stock ·",
+  "Исправить остаток ·": "Correct stock ·",
   "Пересчёт": "Stock count",
   "Было": "Previously",
   "По факту": "Counted",
@@ -346,5 +346,7 @@
   "Пустое изображение.": "Empty image.",
   "Не удалось обработать изображение.": "Could not process the image.",
   "Ещё товары ·": "More products ·",
-  "Ещё товары": "More products"
+  "Ещё товары": "More products",
+  "Открыть строку": "Open row",
+  "Отменить изменения": "Cancel changes"
 }

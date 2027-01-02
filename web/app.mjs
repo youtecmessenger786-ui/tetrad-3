@@ -254,12 +254,15 @@ function capture(fn){
   f.click()
 }
 function correctButton(p){
-  return btn('Исправить остаток · '+q(p.balance),()=>ask('Пересчёт','<p>Было '+q(p.balance)+'</p>'+field('fact','По факту',q(p.balance))+field('cost','Цена добавленных единиц')+field('reason','Причина (по желанию)','',false),'Записать разницу',()=>{
+  return btn('Исправить остаток · '+q(p.balance),()=>correctStock(p))
+}
+function correctStock(p){
+  return ask('Пересчёт','<p>Было '+q(p.balance)+'</p>'+field('fact','По факту',q(p.balance))+field('cost','Цена добавленных единиц')+field('reason','Причина (по желанию)','',false),'Записать разницу',()=>{
     const amount=qty(val('fact'))
     const data={productId:p.id,before:p.balance,amount,buy:amount>p.balance?price(val('cost')):null,reason:val('reason')}
     if(amount>p.balance&&data.buy==null)return ask('Стоимость неизвестна','<p>После добавления прибыль по этому товару будет неполной.</p>','Продолжить',()=>commit('correct',data))
     return commit('correct',data)
-  }))
+  })
 }
 function details(p){
   const {id:productId}=p
@@ -312,9 +315,9 @@ function results(){
     return (matches?(matches[0]?.confidence==='low'?'<p>Возможные совпадения. Проверьте упаковку.</p>':'<p>Похожие по фото</p>'):'')+grid(all)+(similar.length?'<h3>Похожие в наличии</h3>'+grid(similar):'')
   }
   if(draft.productId)return btn('Выбран товар · Создать новый',()=>{matches=null;draft={name:draft.entered??draft.name,description:draft.description,photo:draft.photo,typed:draft.typed,...draft.typed,new:true};persist();draw()},'on')
-  if(matches&&!all.length)return '<p>Совпадений нет. Можно добавить новый товар.</p>'+btn('Снять ещё раз',searchPhoto,'on')+(draft.photo?btn('Описание по фото',helpPhoto,'on'):'')
-  if(draft.new||!s&&!matches)return draft.photo&&hasModel?btn('Предложить название по фото',helpPhoto,'on'):''
-  return (draft.photo&&hasModel?btn('Предложить название по фото',helpPhoto,'on'):'')+(matches?.[0]?.confidence==='low'?'<p>Возможные совпадения. Проверьте упаковку.</p>':'')+all.slice(0,4).map(p=>btn('<span class="match">'+photo(p.photo)+'<span>'+name(p)+'<small>Осталось '+q(p.balance)+(p.target>0n?' · до '+q(p.target):'')+' · продажа '+money(p.sell)+' · закупка '+money(p.lastBuy)+(p.lastBuyAt?' от '+new Date(p.lastBuyAt).toLocaleDateString(locale,{timeZone:profile.timeZone}):'')+'</small></span></span>',()=>{
+  if(matches&&!all.length)return '<p>Совпадений нет. Можно добавить новый товар.</p>'
+  if(draft.new||!s&&!matches)return ''
+  return (matches?.[0]?.confidence==='low'?'<p>Возможные совпадения. Проверьте упаковку.</p>':matches?'<p>Похожие по фото</p>':'')+all.slice(0,4).map(p=>btn('<span class="match">'+photo(p.photo)+'<span>'+name(p)+'<small>Осталось '+q(p.balance)+(p.target>0n?' · до '+q(p.target):'')+' · продажа '+money(p.sell)+' · закупка '+money(p.lastBuy)+(p.lastBuyAt?' от '+new Date(p.lastBuyAt).toLocaleDateString(locale,{timeZone:profile.timeZone}):'')+'</small></span></span>',()=>{
     const r=rows.find(x=>x.productId===p.id)
     draft={...draft,entered:draft.name||'',name:p.name,productId:p.id,a:q(r?.amount??(p.target>p.balance?p.target-p.balance:null)),b:num(r?.buy??p.lastBuy),s:num(r?.sell??p.sell),...draft.typed}
     persist()
@@ -355,8 +358,14 @@ async function save(r,v,marked,info={},fresh=false){
 }
 function addPlan(){
   const r=rows.find(x=>draft.productId&&x.productId===draft.productId)||{productId:draft.productId}
-  if(!draft.productId&&!draft.new&&draft.name?.trim()&&rows.some(row=>!row.productId&&norm(row.name)===norm(draft.name)))
-    return ask('Уже есть в закупках','<p>Откройте существующую строку через ⓘ или подтвердите создание другого товара с таким названием.</p>','Создать отдельный товар',()=>{draft.new=true;dialog.close();return addPlan()})
+  if(!draft.productId&&!draft.new&&draft.name?.trim()){
+    const existing=rows.find(row=>!row.productId&&norm(row.name)===norm(draft.name))
+    if(existing)return modal('Уже есть в закупках','<p>'+name(existing)+'</p>'+btn('Открыть строку',()=>{
+      const old=values(existing)
+      const proposed=Object.fromEntries(['a','b','s'].map(k=>[k,draft[k]?.trim()?draft[k]:old[k]]))
+      planInfo(existing,true,proposed)
+    },'go')+btn('Создать отдельный товар',()=>{draft.new=true;dialog.close();return addPlan()})+btn('Отмена',()=>dialog.close()))
+  }
   if(!draft.new&&!draft.productId&&draft.name?.trim()&&visible().some(p=>norm(p.name)===norm(draft.name)))
     return ask('Есть товар с таким названием','<p>Выберите знакомый товар из подсказок или создайте отдельную карточку.</p>','Создать новый',()=>{draft.new=true;dialog.close();return addPlan()})
   check(!edits.has(rid(r)),'Сначала сохраните изменения строки')
@@ -368,7 +377,7 @@ function addPlan(){
   }
   return save(r,draft,!!r.marked,draft.productId?{}:draft,true)
 }
-function planInfo(r){
+function planInfo(r,fresh=false,initial=values(r)){
   const p=product(r.productId)??r
   let s=p.photo
   async function enablePhotoHint(){
@@ -394,7 +403,7 @@ function planInfo(r){
     },'icon','Предложить название по фото')
   }
   ask('Товар',row(btn(photo(s),()=>capture(data=>{s=data;$('#preview').innerHTML=photo(s);enablePhotoHint()}),'icon').replace('<button','<button id="preview"'),'<small>'+(r.productId?'Остаток '+q(p.balance)+' · '+(p.lastBuyAt?'Закупка '+new Date(p.lastBuyAt).toLocaleDateString(locale,{timeZone:profile.timeZone})+' · '+money(p.lastBuy):'Ещё не закупали'):'Новый товар')+'</small>')+
-    '<div id="hintProduct"></div>'+field('title','Название',p.name,false)+field('desc','Описание',p.description,false)+row(numbers(values(r),'x'))+(r.productId?correctButton(p):''),'Сохранить',()=>save(r,{a:val('ax'),b:val('bx'),s:val('sx')},!!r.marked,{name:val('title'),description:val('desc'),photo:s}))
+    '<div id="hintProduct"></div>'+field('title','Название',p.name,false)+field('desc','Описание',p.description,false)+row(numbers(initial,'x'))+(r.productId?correctButton(p):''),'Сохранить',()=>save(r,{a:val('ax'),b:val('bx'),s:val('sx')},!!r.marked,{name:val('title'),description:val('desc'),photo:s},fresh))
   enablePhotoHint()
 }
 function dismiss(r){
@@ -407,10 +416,12 @@ function dismiss(r){
 }
 function planRow(r,i){
   const p=product(r.productId)
-  return '<section class="'+(r.marked?'on':'')+'">'+row(btn(photo(p?p.photo:r.photo,'thumb'),()=>planInfo(r),'icon thumbEdit','Фото и сведения'),'<div class="wide"><b>'+name(r)+'</b><small>'+(p?(p.balance<0n?'Недостача '+q(-p.balance):!p.balance?'Нет':(r.rank===1?'Мало · ':'Осталось ')+q(p.balance))+(p.target>0n?' · до '+q(p.target):'')+' · закуп '+money(p.lastBuy):'Новый товар')+'</small></div>',btn('ⓘ',()=>planInfo(r),'icon','Изменить'),btn('×',()=>dismiss(r),'icon','Убрать'))+
+  const stock=(p?(p.balance<0n?'Недостача '+q(-p.balance):!p.balance?'Нет':(r.rank===1?'Мало · ':'Осталось ')+q(p.balance))+(p.target>0n?' · до '+q(p.target):'')+' · закуп '+money(p.lastBuy):'Новый товар')
+  return '<section class="'+(r.marked?'on':'')+'">'+row(btn(photo(p?p.photo:r.photo,'thumb'),()=>planInfo(r),'icon thumbEdit','Фото и сведения'),btn('<b>'+name(r)+'</b><small>'+stock+'</small>',()=>p?correctStock(p):planInfo(r),'wide stockEdit',p?'Исправить остаток · '+p.name:'Сведения о '+r.name),btn('ⓘ',()=>planInfo(r),'icon','Изменить'),btn('×',()=>dismiss(r),'icon','Убрать'))+
     row(numbers(values(r),i),btn(r.marked?'✓ Купил':'Купил?',()=>save(r,values(r),!r.marked),r.marked?'go':'on'))+
-    '<div id="save'+i+'" '+(edits.has(rid(r))?'':'hidden')+'>'+btn('Сохранить изменения',()=>save(r,values(r),!!r.marked),'on')+'</div></section>'
+    '<div id="save'+i+'" '+(edits.has(rid(r))?'':'hidden')+'>'+row(btn('Сохранить изменения',()=>save(r,values(r),!!r.marked),'on'),btn('Отменить изменения',async()=>{edits.delete(rid(r));await persist();draw()}))+'</div></section>'
 }
+
 const marked=()=>shop.plans.filter(r=>r.marked)
 const unmark=()=>commit('unmark',{selection:review(shop)})
 const manual=()=>shop.plans.filter(r=>!r.marked&&!r.automatic)
@@ -558,7 +569,7 @@ function draw(){
   const reset='<span id="reset" class="icon">'+clear+'</span>'
   const find='<div class="row find38">'+(buying?'':reset)+input('search',buying?'Найти или добавить товар':'Найти товар',buying?draft.name:query,false)+camera+(buying?reset:'')+'</div>'
   const head=selected.size?row(btn('×',()=>{selected.clear();draw()},'icon','Отменить выбор'),'<b>'+selected.size+'</b>',btn('Снять',()=>batch(false)),btn('Удалить',()=>batch(true),'danger')):
-    row(btn(icon('report'),report,'icon','Отчёт'),find,dots)+(buying?'<div class="compose38">'+row(numbers(draft,'d'),btn('+',addPlan,'go icon','Добавить'))+'</div>':'')
+    row(btn(icon('report'),report,'icon','Отчёт'),find,dots)+(buying?'<div class="compose38">'+row(numbers(draft,'d'),btn('+',addPlan,'go icon','Добавить'))+(draft.photo?row(btn('Сверить со складом',()=>comparePhoto(draft.photo,++lookup),'on'),draft.productId?'':btn('Описание по фото',helpPhoto,'on')):'')+'</div>':'')
   main.classList.toggle('shopping38',buying)
   main.innerHTML=switchBar()+'<header>'+head+'</header><div id="draft-status" role="alert" '+(draftWriteFailed?'':'hidden')+'><p>Черновик закупки не сохранён. Проверьте место.</p>'+btn('Повторить',persist,'on')+'</div>'+hint()+'<div id="results">'+results()+'</div>'+(buying?rows.map(planRow).join('')||(visible().length?'<section class="empty">Пока ничего не нужно покупать</section>':'<section class="empty">'+icon('bag')+'<h3>Добавьте первый товар</h3><p>Например, вы купили 10 пачек молока по 9 и продаёте по 12.</p>'+btn('Ввести товар',()=>$('#search').focus(),'on')+'</section>'):'')+
     '<footer>'+panel()+'<nav class="row">'+btn(icon('goods')+'Товары',()=>tab(false),buying?'':'on')+btn(icon('bag')+'Закупки'+(rows.length?' · '+rows.length:''),()=>tab(true),buying?'on':'')+'</nav></footer>'
