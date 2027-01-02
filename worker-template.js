@@ -18,10 +18,13 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
 })()))
 self.addEventListener('fetch',event=>{
   const req=event.request
-  if(req.method!=='GET'||!shell.has(req.url))return
+  const asset=new URL(req.url)
+  if(asset.search==='?v=06')asset.search=''
+  if(asset.search==='?demo=1'&&req.mode==='navigate')asset.search=''
+  if(req.method!=='GET'||!shell.has(asset.href))return
   event.respondWith((async()=>{
     const cache=await caches.open(version)
-    const local=await cache.match(req)
+    const local=await cache.match(asset.href)
     if(req.mode==='navigate'){
       try{return await fetch(req)}catch{return local||Response.error()}
     }

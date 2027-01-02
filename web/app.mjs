@@ -558,7 +558,9 @@ function report(){
     }).join('')+'<h3>Популярные товары</h3>'+(d.popular.slice(0,5).map(p=>pair(name(p),money(p.revenue))).join('')||'<p>Сегодня продаж пока нет</p>')+btn('Пополнения склада',deliveries,'on'))
 }
 try{
-  const demo=localStorage.getItem(modeKey)==='demo'||!ownExists()
+  const url=new URL(location.href)
+  const requestedDemo=url.searchParams.get('demo')==='1'
+  const demo=requestedDemo||localStorage.getItem(modeKey)==='demo'||!ownExists()
   const raw=localStorage.getItem(demo?demoKey:key)
   profile=raw?JSON.parse(raw):await newProfile(demo)
   check(Boolean(profile.demo)===demo,'Проверьте выбранную лавку')
@@ -566,6 +568,10 @@ try{
   const saved=await db.shopping()
   if(saved){draft=saved.draft;for(const [k,v] of saved.edits)edits.set(k,v)}
   await load(true)
+  if(requestedDemo){
+    url.searchParams.delete('demo')
+    history.replaceState(history.state,'',url)
+  }
   if(draft.photo)hasModel=await available()
   if(!demo&&!shop.products.length)tab(true)
 }catch(e){
